@@ -1,4 +1,4 @@
-/* OURO E PRATA V117 — ARBITRAGEM EDITÁVEL NAS FASES SEGUINTES. Base: V116. */
+/* OURO E PRATA V118 — RELATÓRIO DE CARTÕES COM ZERAGEM POR FASE. Base: V117. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -993,7 +993,30 @@ function athleteReportByTeamContinuous(){const cols=['Nº','Nome Completo','Apel
 /* V22.5.1 - Corrige duplicação Ouro/Prata/Diamante no cabeçalho dos relatórios */
 function reportsView(){if(!state.reportType||state.reportType==='votos_campeonato')state.reportType='jogos';const buttons=['jogos','sumula','atletas','atletas_equipe','equipes','cartoes','artilheiros','votos_partidas','votacao_final','selecao_copa','votos_atletas','classificacao','grupos'];const rawCname=state.competition?.name||'Campeonato';const cname=rawCname.replace(/\s*Ouro\s*\/\s*Prata\s*\/\s*Diamante\b/gi,'').replace(/\s{2,}/g,' ').trim();const year=state.competition?.season||'';const championshipHeader=`<div class="report-championship-header"><div class="report-championship-title">${esc(cname)} Ouro/Prata/Diamante ${esc(year)}</div></div>`;return `<section class="reports-page">${championshipHeader}<div class="report-tabs">${buttons.map(x=>`<button class="${state.reportType===x?'active':''}" data-report="${x}">${({jogos:'Jogos',sumula:'Súmula do Jogo',atletas:'Atletas',atletas_equipe:'Atletas por equipe',equipes:'Equipes',cartoes:'Cartões',artilheiros:'Artilheiros',votos_partidas:'Votação por partida',votacao_final:'Votação melhor atleta final',selecao_copa:'Seleção da Copa',votos_atletas:'Banco de votos',classificacao:'Classificação',grupos:'Classificação por grupo'})[x]}</button>`).join('')}</div>${state.reportType?reportContent(state.reportType):''}</section>`}
 async function loadReportMatch(id){if(!id){state.reportMatchId=null;state.selectedMatch=null;state.events=[];state.lineups=[];render();return}const mr=await supabase.from('matches').select('*').eq('id',id).maybeSingle();if(mr.error||!mr.data){toast(mr.error?.message||'Partida não encontrada.','error');return}state.reportMatchId=id;state.selectedMatch=mr.data;const [ev,lu]=await Promise.all([supabase.from('match_events').select('*').eq('match_id',id).order('created_at',{ascending:true}),supabase.from('match_lineups').select('*').eq('match_id',id)]);state.events=ev.data||[];state.lineups=lu.data||[];render()}
-function cartoesReport(){const map={};state.allEvents.filter(e=>['cartao_amarelo','cartao_vermelho'].includes(e.type)&&e.player_id).forEach(e=>{const k=e.player_id+'|'+e.type;map[k]=(map[k]||0)+1});const rows=Object.entries(map).map(([k,n])=>{const [id,t]=k.split('|');const tid=state.players.find(p=>p.id===id)?.team_id;const atleta=playerName(id);const equipe=teamName(tid);const tipo=t==='cartao_amarelo'?'Amarelo':'Vermelho';return `<tr data-cartao-row class="${t==='cartao_amarelo'?'cartao-row-amarelo':'cartao-row-vermelho'}"><td data-sort="${esc(atleta)}">${esc(atleta)}</td><td data-sort="${esc(equipe)}">${flag(equipe)} ${esc(equipe)}</td><td data-sort="${tipo}">${tipo}</td><td data-sort="${n}">${n}</td></tr>`}).join('');return `<div class="cartoes-report-block"><div class="tablewrap"><table class="report-compact-table cartoes-report-table"><thead><tr>${['Atleta','Equipe','Tipo','Quantidade'].map((c,i)=>`<th class="cartoes-sortable" data-cartoes-sort="${i}" title="Clique para classificar">${c}<span class="cartoes-sort-indicator"></span></th>`).join('')}</tr></thead><tbody>${rows||'<tr><td colspan="4" class="muted">Nenhum cartão registrado.</td></tr>'}</tbody></table></div></div>`}
+function cartoesReport(){
+ const matchesById=new Map(state.matches.map(m=>[String(m.id),m]));
+ const map={};
+ state.allEvents.filter(e=>['cartao_amarelo','cartao_vermelho'].includes(String(e.type||'').toLowerCase())&&e.player_id).forEach(e=>{
+  const type=String(e.type).toLowerCase(),key=String(e.player_id)+'|'+type;
+  if(!map[key])map[key]={total:0,reset:0};
+  map[key].total++;
+  const match=matchesById.get(String(e.match_id));
+  const phase=String(match?.phase_type||'classificatoria').toLowerCase();
+  // Amarelos: acumulados até as quartas, zerados para a semifinal.
+  // Vermelhos: acumulados somente antes das quartas; vermelho nas quartas permanece válido.
+  const resetForYellow=type==='cartao_amarelo'&&['classificatoria','quartas'].includes(phase);
+  const resetForRed=type==='cartao_vermelho'&&phase==='classificatoria';
+  if(resetForYellow||resetForRed)map[key].reset++;
+ });
+ const rows=Object.entries(map).map(([k,counts])=>{
+  const [id,t]=k.split('|'),tid=state.players.find(p=>String(p.id)===id)?.team_id;
+  const atleta=playerName(id),equipe=teamName(tid),tipo=t==='cartao_amarelo'?'Amarelo':'Vermelho';
+  const saldo=Math.max(0,counts.total-counts.reset),ajuste=counts.reset?`-${counts.reset}`:'0';
+  return `<tr data-cartao-row class="${t==='cartao_amarelo'?'cartao-row-amarelo':'cartao-row-vermelho'}"><td data-sort="${esc(atleta)}">${esc(atleta)}</td><td data-sort="${esc(equipe)}">${flag(equipe)} ${esc(equipe)}</td><td data-sort="${tipo}">${tipo}</td><td data-sort="${counts.total}">${counts.total}</td><td data-sort="${-counts.reset}">${ajuste}</td><td data-sort="${saldo}"><b>${saldo}</b></td></tr>`;
+ }).join('');
+ const headers=['Atleta','Equipe','Tipo','Quantidade','Zerados','Total atual'];
+ return `<div class="cartoes-report-block"><div class="tablewrap"><table class="report-compact-table cartoes-report-table"><thead><tr>${headers.map((c,i)=>`<th class="cartoes-sortable" data-cartoes-sort="${i}" title="Clique para classificar">${c}<span class="cartoes-sort-indicator"></span></th>`).join('')}</tr></thead><tbody>${rows||'<tr><td colspan="6" class="muted">Nenhum cartão registrado.</td></tr>'}</tbody></table></div><p class="muted" style="margin-top:8px;font-size:12px">Amarelos: cartões da fase classificatória e das quartas são zerados para a semifinal. Vermelhos: cartões da fase classificatória são zerados; vermelho recebido nas quartas continua válido.</p></div>`;
+}
 
 function teamTournamentStats(){
   const map=new Map(state.teams.map(t=>[t.id,{team:t,gp:0,gc:0,games:0,phaseGoals:{}}]));
