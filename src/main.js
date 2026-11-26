@@ -1,4 +1,4 @@
-/* OURO E PRATA V120 — CORREÇÃO DA VERIFICAÇÃO E EDIÇÃO DA CAMISA POR PARTIDA. Base: V119. */
+/* OURO E PRATA V121 — CORREÇÃO DO SALVAMENTO DA CAMISA POR PARTIDA. Base: V120. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -3817,6 +3817,7 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-db-tab]')){const tab=t.dataset.dbTab;let target=''+tab,rt=null;if(tab==='votacao_final'||tab==='votos_partidas'||tab==='votos_atletas'){target='relatorios';rt=tab}else if(tab==='sumula'){target='relatorios';rt='sumula'}else if(tab==='cartoes'){target='relatorios';rt='cartoes'}if(!(await navigateFromLive(target,rt)))return;return}
   if(t.matches('[data-sponsor-save]')){await saveSponsor(t.dataset.sponsorSave||'');return}
   if(t.matches('[data-media-save]')){await saveMedia();return}
+  if(t.matches('[data-save-match-shirt]')){e.preventDefault();await saveMatchShirtNumber(t.dataset.saveMatchShirt);return}
   if(t.matches('[data-open-match]')){e.preventDefault();e.stopPropagation();await openMatchFromButton(t.dataset.openMatch);return}
   if(t.matches('[data-clock-adjust]')){await adjustClock(Number(t.dataset.clockAdjust)||0);return}
   if(t.matches('[data-phase-add]')){const list=document.querySelector('#phaseList');if(list)list.insertAdjacentHTML('beforeend',phaseRow({name:'',type:'classificatoria'},document.querySelectorAll('[data-phase-row]').length));return}
