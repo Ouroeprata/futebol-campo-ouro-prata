@@ -1,3 +1,4 @@
+/* OURO E PRATA V119 — NÚMERO DE CAMISA POR PARTIDA NA VERIFICAÇÃO DO ATLETA. Base: V118. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -11,9 +12,9 @@ const app = document.querySelector('#app')
 const state = {
   tab: 'dashboard', competition: null, competitions: [], matches: [], teams: [], players: [], referees: [], groups: [],
   selectedMatch: null, events: [], allEvents: [], lineups: [], votes: [], sponsors: [], media: [], session: null, profile: null, editingEventId: null,
-  reportType: null, reportMatchId: null, siteAccessCount: 0, moderator: null, moderatorRequests: [], publicVotes: [],
-  pendingLineup: {},
-  authMode: 'login', loading: false, timerStartedAt: null, timerHalf: null, timerInterval: null, eventClockSeconds: 0, eventHalf: '1T', eventType: 'gol', eventTimerStartedAt: null, eventTimerInterval: null, editingSubId: null
+  reportType: null, reportMatchId: null, siteAccessCount: 0, moderator: null, moderatorRequests: [], publicVotes: [], matchVotingConfigs: [], matchPublicVotes: [], selectionConfigs: [], selectionBallots: [],
+  pendingLineup: {}, lineupDirty: false, matchStartLineupMatchId: null, matchStartLineup: {},
+  authMode: 'login', loading: false, youtubeStream: null, youtubeRequests: [], timerStartedAt: null, timerHalf: null, timerInterval: null, eventClockSeconds: 0, eventHalf: '1T', eventType: 'gol', eventTimerStartedAt: null, eventTimerInterval: null, editingSubId: null
 }
 
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))
@@ -33,6 +34,33 @@ const playerName = id => { const p=state.players.find(x=>x.id===id); return p ? 
 const fmtDate = v => v ? new Date(v).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}) : '—'
 const ADMIN_EMAIL = 'copadasnacoesouroeprata@gmail.com'
 const canOperate = () => !!state.session && ['admin','organizador','arbitro','operador'].includes(state.profile?.role)
+const getLineupStarterOverflowTeams = () => {
+  if(state.tab!=='ao_vivo' || !state.selectedMatch) return []
+  const teams = [...document.querySelectorAll('.lineupteam[data-lineup-team]')]
+  return teams.map(teamEl => {
+    const count = [...teamEl.querySelectorAll('[data-lineup-status]')].filter(b => b.dataset.status==='titular').length
+    return {teamId:teamEl.dataset.lineupTeam, count}
+  }).filter(x => x.count > 11)
+}
+const validateLineupStarterLimit = () => {
+  const invalid = getLineupStarterOverflowTeams()
+  if(!invalid.length) return true
+  alert('FAVOR CONFERIR O NÚMERO DE TITULARES')
+  return false
+}
+const hasUnsavedLineupChanges = () => state.tab==='ao_vivo' && !!state.selectedMatch && !!state.lineupDirty
+const confirmLeaveLineup = async () => {
+  if(!validateLineupStarterLimit()) return false
+  if(!hasUnsavedLineupChanges()) return true
+  return await askConfirm('Você fez alterações na Súmula / Escalação que ainda não foram salvas.\n\nDeseja sair sem salvar a situação dos atletas?')
+}
+const navigateFromLive = async (tab, reportType=null) => {
+  if(state.tab===tab && state.reportType===reportType) return true
+  if(!(await confirmLeaveLineup())) return false
+  state.tab=tab; state.reportType=reportType; state.lineupDirty=false; render(); return true
+}
+window.addEventListener('beforeunload', e=>{saveLiveRuntimeState();if(hasUnsavedLineupChanges()){e.preventDefault();e.returnValue=''}})
+
 const isAdmin = () => !!state.session && String(state.session.user?.email||'').trim().toLowerCase()===ADMIN_EMAIL && state.profile?.role==='admin'
 const isModerator = () => !!state.session && !!state.moderator?.approved
 const canLiveOperate = () => canOperate() || (isModerator() && state.selectedMatch?.status!=='encerrado')
@@ -99,6 +127,13 @@ async function updateSiteAccessCount(){
 }
 
 async function load(){
+  // V53: mantém a aba atual após atualizar/recarregar a página.
+  const validTabs=['dashboard','campeonatos','jogos','ao_vivo','times','atletas','arbitragem','grupos','classificacao','patrocinadores','midia','relatorios','votacao','selecao_copa','banco_dados','moderadores','inscricoes_jogos'];
+  const savedTab=localStorage.getItem('ouro_prata_active_tab_v53');
+  const savedReportType=localStorage.getItem('ouro_prata_report_type_v53');
+  const savedMatchId=localStorage.getItem('ouro_prata_selected_match_v53');
+  if(savedTab && validTabs.includes(savedTab)) state.tab=savedTab;
+  if(state.tab==='relatorios' && savedReportType) state.reportType=savedReportType;
   state.loading=true
   await updateSiteAccessCount()
   const sessionRes=await supabase.auth.getSession(); state.session=sessionRes.data.session
@@ -111,8 +146,15 @@ async function load(){
   state.competitions=cr.data||[]
   if(!state.competitions.length){state.competition=null;state.matches=[];state.teams=[];state.players=[];state.groups=[];state.sponsors=[];state.media=[];state.allEvents=[];state.loading=false;render();return}
   const saved=localStorage.getItem('ouro_prata_competition_id')
-  state.competition=state.competitions.find(x=>x.id===saved)||state.competitions[0]
-  await loadCompetitionData(); state.loading=false; render()
+  // V74: ao abrir o site, prioriza sempre o campeonato marcado como Ativo.
+  // O campeonato Em preparação só será usado se não houver nenhum Ativo.
+  const activeCompetition=state.competitions.find(x=>String(x.status||'').trim().toLowerCase()==='active')
+  state.competition=activeCompetition||state.competitions.find(x=>x.id===saved)||state.competitions[0]
+  await loadCompetitionData();
+  if(state.tab==='ao_vivo' && savedMatchId){
+    await loadMatchDetails(savedMatchId,false);
+  }
+  await loadYoutubeStreams(); state.loading=false; render()
 }
 
 async function loadCompetitionData(){
@@ -132,8 +174,28 @@ async function loadCompetitionData(){
   const tids=state.teams.map(x=>x.id)
   const pr=tids.length?await supabase.from('players').select('*').in('team_id',tids):{data:[]}; state.players=pr.data||[]
   const mids=state.matches.map(x=>x.id)
-  const er=mids.length?await supabase.from('match_events').select('*').in('match_id',mids).order('created_at',{ascending:true}):{data:[]}; state.allEvents=er.data||[]
-  const vr=await supabase.rpc('get_championship_vote_counts',{p_competition_id:cid}); state.publicVotes=vr.error?[]:(vr.data||[]);
+  const [er,lr]=await Promise.all([
+    mids.length?supabase.from('match_events').select('*').in('match_id',mids).order('created_at',{ascending:true}):Promise.resolve({data:[]}),
+    mids.length?supabase.from('match_lineups').select('*').in('match_id',mids):Promise.resolve({data:[]})
+  ]);
+  state.allEvents=er.data||[];
+  // Carrega as escalações de todas as partidas também na entrada pelo menu Votação.
+  // Antes, as escalações só eram carregadas ao abrir cada partida em Jogo ao vivo.
+  state.lineups=lr.data||[];
+  const [vr,mvc,mvv]=await Promise.all([
+    supabase.rpc('get_championship_vote_counts',{p_competition_id:cid}),
+    supabase.from('match_voting_configs').select('*').eq('competition_id',cid),
+    (mids.length?supabase.from('match_public_votes').select('match_id,player_id,team_id').in('match_id',mids):Promise.resolve({data:[],error:null}))
+  ]);
+  state.publicVotes=vr.error?[]:(vr.data||[]);
+  state.matchVotingConfigs=mvc.error?[]:(mvc.data||[]);
+  state.matchPublicVotes=mvv.error?[]:(mvv.data||[]);
+  const [sc,sb]=await Promise.all([
+    supabase.from('copa_selection_configs').select('*').eq('competition_id',cid),
+    supabase.from('copa_selection_ballots').select('selection_type,player_ids,device_id,created_at').eq('competition_id',cid)
+  ]);
+  state.selectionConfigs=sc.error?[]:(sc.data||[]);
+  state.selectionBallots=sb.error?[]:(sb.data||[]);
   syncVotingResetState();
   state.matches.sort((x,y)=>new Date(x.scheduled_at||0)-new Date(y.scheduled_at||0))
   await ensureThirdPlaceMatch();
@@ -142,8 +204,9 @@ async function loadCompetitionData(){
 
 async function switchCompetition(id){
   const next=state.competitions.find(x=>x.id===id); if(!next)return
-  state.competition=next; state.tab='dashboard'; state.reportType=null
-  await loadCompetitionData(); render()
+  if(!(await confirmLeaveLineup())) return
+  state.competition=next; state.tab='dashboard'; state.reportType=null; state.lineupDirty=false
+  await loadCompetitionData(); await loadYoutubeStreams(); render()
 }
 async function loadMatchDetails(id, doRender=true){
   if(state.selectedMatch?.id!==id){state.eventClockSeconds=0;state.eventHalf='1T';state.eventTimerStartedAt=null;stopEventTicker();state.editingSubId=null}
@@ -163,6 +226,7 @@ async function loadMatchDetails(id, doRender=true){
     supabase.from('match_votes').select('*').eq('match_id',id)
   ])
   state.events=ev.data||[]; state.lineups=lu.data||[]; state.votes=v.data||[]
+  restoreLiveRuntimeState(id,state.selectedMatch)
   if(doRender) render()
 }
 
@@ -173,6 +237,9 @@ function subscribe(){
       if(payload.eventType==='DELETE'){ if(i>=0) state.matches.splice(i,1) }
       else if(i>=0) state.matches[i]=payload.new; else state.matches.push(payload.new)
       if(state.selectedMatch?.id===payload.new?.id) await loadMatchDetails(payload.new.id,false)
+      // Recalcula os confrontos das fases seguintes com a classificação provisória,
+      // sempre que houver alteração no placar/status de uma partida.
+      await syncKnockoutBracket()
       render()
     })
     .on('postgres_changes',{event:'*',schema:'public',table:'match_events'}, async payload=>{
@@ -189,9 +256,9 @@ function subscribe(){
     }).subscribe()
 }
 
-function nav(){return `<aside><div class="brand">⚽ <span>OURO & PRATA</span></div><nav>${[['dashboard','Painel','🏠'],['campeonatos','Campeonatos','🏆'],['jogos','Jogos','📅'],['ao_vivo','Ao vivo','📡'],['times','Times','⚽'],['atletas','Atletas','👤'],['arbitragem','Arbitragem','🚩'],['grupos','Grupos','🗂️'],['classificacao','Classificação','📊'],['patrocinadores','Patrocinadores','⭐'],['midia','Fotos / Arquivos','🖼️'],['relatorios','Relatórios','📄'],['votacao','Votação','🗳️'],['banco_dados','Banco de Dados','🗄️'],['moderadores','Moderadores','🛡️']].map(x=>`<button class="${state.tab===x[0]?'active':''}" data-tab="${x[0]}"><i>${x[2]}</i><span>${x[1]}</span></button>`).join('')}</nav><div class="sidefoot">${esc(state.competition?.name||'Nenhum campeonato')}<br><small>${state.competition?.season||''}</small><br><span class="sidefoot-credit">Desenvolvido por LUCKMANN</span></div></aside>`}
+function nav(){const items=[['dashboard','Painel','🏠'],['campeonatos','Campeonatos','🏆'],['times','Times','⚽'],['atletas','Atletas','👤'],['arbitragem','Arbitragem','🚩'],['grupos','Grupos','🗂️'],['jogos','Jogos','📅'],['ao_vivo','Ao Vivo','📡'],['classificacao','Classificação','📊'],['relatorios','Relatórios','📄'],['votacao','Votação de Atleta','🗳️'],['selecao_copa','Seleção da Copa','🏅'],['patrocinadores','Patrocinadores','⭐'],['midia','Fotos/Arquivos','🖼️'],['banco_dados','Banco de Dados','🗄️'],['inscricoes_jogos','Inscrições de Jogos','📝'],['moderadores','Moderadores','🛡️']].filter(x=>(x[0]!=='inscricoes_jogos'&&x[0]!=='banco_dados')||isAdmin());return `<aside><div class="brand">⚽ <span>OURO & PRATA</span></div><nav>${items.map(x=>`<button class="${state.tab===x[0]?'active':''}" data-tab="${x[0]}"><i>${x[2]}</i><span>${x[1]}</span></button>`).join('')}</nav><div class="sidefoot">${esc(state.competition?.name||'Nenhum campeonato')}<br><small>${state.competition?.season||''}</small><br><span class="sidefoot-credit">Desenvolvido por LUCKMANN</span></div></aside>`}
 function header(){return `<header class="app-header"><div class="brand"><img class="app-logo" src="${logoOuroPrata}" alt="Seleção Ouro e Prata"><div><div class="eyebrow">GESTÃO ESPORTIVA • ONLINE</div><h1>${title()}</h1><div class="brand-subtitle">${esc(state.competition?.name||'Nenhum campeonato')} ${state.competition?.season?`• ${state.competition.season}`:''}</div></div></div><div class="header-actions"><label class="competition-switch"><span>CAMPEONATO</span><select id="competitionSelector">${state.competitions.map(c=>`<option value="${c.id}" ${c.id===state.competition?.id?'selected':''}>${esc(c.name)}${c.season?` • ${c.season}`:''}</option>`).join('')}</select></label><span class="pill">● ${state.session?'CONECTADO':'MODO PÚBLICO'}</span><button class="userbtn" id="authBtn">${state.session?`👤 ${esc(state.moderator?.username||state.profile?.full_name||state.session.user.email)} · ${state.moderator?'Moderador':roleLabel(state.profile?.role)}`:'🔐 Entrar'}</button></div></header>`}
-function title(){return ({dashboard:'Painel geral',campeonatos:'Campeonatos',jogos:'Jogos',ao_vivo:'Central ao vivo',times:'Times',atletas:'Atletas',arbitragem:'Arbitragem',grupos:'Classificação por grupo',classificacao:'Classificação geral',patrocinadores:'Patrocinadores',midia:'Fotos e arquivos',relatorios:'Relatórios',votacao:'Votação pública',banco_dados:'Banco de Dados',moderadores:'Moderadores'})[state.tab]}
+function title(){return ({inscricoes_jogos:'Inscrições de Jogos',dashboard:'Painel geral',campeonatos:'Campeonatos',jogos:'Jogos',ao_vivo:'Central ao vivo',times:'Times',atletas:'Atletas',arbitragem:'Arbitragem',grupos:'Classificação por grupo',classificacao:'Classificação geral',patrocinadores:'Patrocinadores',midia:'Fotos e arquivos',relatorios:'Relatórios',votacao:'Votação pública',selecao_copa:'Seleção da Copa',banco_dados:'Banco de Dados',moderadores:'Moderadores'})[state.tab]}
 function card(title,value,sub=''){return `<div class="card"><div class="muted">${title}</div><div class="big">${value}</div><div class="muted">${sub}</div></div>`}
 function databaseView(){
   const rows=[
@@ -200,14 +267,14 @@ function databaseView(){
     ['jogos','📅','Jogos',state.matches.length,'Partidas do campeonato'],
     ['sumula','📝','Súmulas',state.matches.length,'Súmulas e dados das partidas'],
     ['cartoes','🟨','Cartões',state.allEvents.filter(e=>['amarelo','vermelho'].includes(String(e.type||'').toLowerCase())).length,'Ocorrências de cartões carregadas'],
-    ['votacao_campeonato','🏆','Votação — Melhor atleta',state.publicVotes.filter(v=>v.vote_type==='campeonato').reduce((n,v)=>n+Number(v.total||0),0),'Votos registrados'],
+    ['votos_partidas','🗳️','Votação por partida',(state.matchPublicVotes||[]).length,'Votos registrados'],
     ['votacao_final','🏅','Votação — Melhor atleta da final',state.publicVotes.filter(v=>v.vote_type==='final').reduce((n,v)=>n+Number(v.total||0),0),'Votos registrados'],
     ['grupos','🗂️','Classificação por grupo',state.groups.filter(g=>state.teams.some(t=>t.group_id===g.id)).length,'Grupos com equipes'],
     ['classificacao','📊','Classificação geral',state.teams.length,'Equipes na classificação'],
     ['arbitragem','🚩','Arbitragem',state.referees.length,'Árbitros cadastrados'],
     ['patrocinadores','⭐','Patrocinadores',state.sponsors.filter(s=>s.active).length,'Patrocinadores ativos']
   ];
-  return `<section class="panel database-panel"><div class="panelhead"><div><span class="eyebrow">CENTRAL DE INFORMAÇÕES</span><h2>🗄️ Banco de Dados</h2><p class="muted">Centraliza as informações deste campeonato que estão armazenadas no banco de dados do sistema.</p></div><div class="panel-actions">${isAdmin()?'<button class="primary" data-db-export>⬇️ Exportar banco</button>':''}<button class="secondary" data-db-refresh>🔄 Atualizar</button></div></div><div class="database-info"><b>Campeonato:</b> ${esc(state.competition?.name||'—')} ${state.competition?.season?`• ${esc(state.competition.season)}`:''}<span>Armazenamento: <b>Supabase</b></span></div><div class="database-grid">${rows.map(([tab,icon,label,count,sub])=>`<button class="database-card" data-db-tab="${tab}"><span class="database-icon">${icon}</span><span class="database-card-body"><b>${label}</b><strong>${Number(count||0).toLocaleString('pt-BR')}</strong><small>${sub}</small></span><span class="database-arrow">›</span></button>`).join('')}</div><div class="database-note"><b>Dados abrangidos:</b> Times, Atletas, Jogos, Cartões, Súmulas, Votação do Melhor Atleta do Campeonato, Votação do Melhor Atleta da Final, Classificação por Grupo, Classificação Geral, Arbitragem e Patrocinadores. Os registros permanecem vinculados ao campeonato selecionado.</div></section>`
+  return `<section class="panel database-panel"><div class="panelhead"><div><span class="eyebrow">CENTRAL DE INFORMAÇÕES</span><h2>🗄️ Banco de Dados</h2><p class="muted">Centraliza as informações deste campeonato que estão armazenadas no banco de dados do sistema.</p></div><div class="panel-actions">${isAdmin()?'<button class="primary" data-db-export>⬇️ Exportar banco</button>':''}<button class="secondary" data-db-refresh>🔄 Atualizar</button></div></div><div class="database-info"><b>Campeonato:</b> ${esc(state.competition?.name||'—')} ${state.competition?.season?`• ${esc(state.competition.season)}`:''}<span>Armazenamento: <b>Supabase</b></span></div><div class="database-grid">${rows.map(([tab,icon,label,count,sub])=>`<button class="database-card" data-db-tab="${tab}"><span class="database-icon">${icon}</span><span class="database-card-body"><b>${label}</b><strong>${Number(count||0).toLocaleString('pt-BR')}</strong><small>${sub}</small></span><span class="database-arrow">›</span></button>`).join('')}</div><div class="database-note"><b>Dados abrangidos:</b> Times, Atletas, Jogos, Cartões, Súmulas, Votação por Partida, Banco de Votos, Votação do Melhor Atleta da Final, Classificação por Grupo, Classificação Geral, Arbitragem e Patrocinadores. Os registros permanecem vinculados ao campeonato selecionado.</div></section>`
 }
 
 async function exportDatabaseSnapshot(){
@@ -223,21 +290,251 @@ async function exportDatabaseSnapshot(){
   const snapshot={exportado_em:new Date().toISOString(),campeonato:state.competition,times:state.teams,atletas:state.players,jogos:state.matches,súmulas:{escalações:lineups.data||[],eventos:events.data||[]},cartões:(events.data||[]).filter(e=>['amarelo','vermelho'].includes(String(e.type||'').toLowerCase())),votacao:{contagem:votes.data||state.publicVotes||[]},grupos:state.groups,classificacao_geral:state.teams,arbitragem:state.referees,patrocinadores:state.sponsors,mídia:state.media}
   const blob=new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`banco_dados_ouro_prata_${state.competition.season||'campeonato'}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('Backup do banco de dados exportado com sucesso.','ok')
 }
+function youtubeEmbedUrl(value){
+  try{const u=new URL(String(value||'').trim());let id='';if(u.hostname==='youtu.be')id=u.pathname.split('/').filter(Boolean)[0]||'';else if(u.hostname.includes('youtube.com')){if(u.pathname==='/watch')id=u.searchParams.get('v')||'';else if(/^\/(live|embed|shorts)\//.test(u.pathname))id=u.pathname.split('/').filter(Boolean)[1]||'';}if(id&&/^[A-Za-z0-9_-]{6,}$/.test(id))return `https://www.youtube.com/embed/${id}?autoplay=0&playsinline=1&rel=0`;return ''}catch{return ''}
+}
+async function loadYoutubeStreams(){
+ /* Manter a transmissão atual enquanto consulta o banco. Limpar youtubeStream antes da resposta fazia o player receber um estado transitório vazio e podia provocar reinício em atualizações da tela. */
+ state.youtubeRequests=state.youtubeRequests||[];if(!state.competition)return;
+ try{const r=await supabase.from('youtube_live_streams').select('*').eq('competition_id',String(state.competition.id)).order('criado_em',{ascending:false});if(r.error){console.warn('Falha ao carregar transmissões do YouTube:',r.error.message);return;}const rows=r.data||[];const approved=rows.find(x=>String(x.status||'').toLowerCase()==='aprovado')||null;state.youtubeStream=approved;state.youtubeRequests=rows.filter(x=>String(x.status||'').toLowerCase()==='pendente');}catch(e){console.warn('Falha ao carregar transmissão do YouTube.',e)}
+}
+function canApproveYoutube(){return isAdmin()||isModerator()}
+function youtubeLivePanel(){
+ const stream=state.youtubeStream;const embed=stream?youtubeEmbedUrl(stream.youtube_url):'';const canApprove=canApproveYoutube();
+ return `<section class="panel youtube-live-panel"><div class="panelhead"><div><h2>▶️ YouTube ao vivo</h2><p class="muted">Assista à transmissão sem sair da Central ao vivo. O vídeo permanece aberto enquanto você registra as ocorrências.</p></div>${stream?'<span class="tag ao_vivo">TRANSMISSÃO APROVADA</span>':''}</div>
+ ${embed?`<div class="youtube-player-placeholder empty">▶️ A transmissão está no miniplayer fixo no topo direito. A rolagem e os jogos permanecem acessíveis.</div><div class="youtube-panel-actions"><button type="button" class="secondary" data-youtube-return>↩ Voltar ao vídeo</button><button type="button" class="secondary" data-youtube-expand>⛶ Aumentar tela</button>${canApprove?`<button type="button" class="danger" data-youtube-delete="${esc(stream.id)}">🗑️ Excluir vídeo aprovado</button>`:''}</div>`:`<div class="empty youtube-empty">Nenhuma transmissão aprovada no momento.</div>`}
+ <form class="youtube-submit-form" id="youtubeSubmitForm"><label>Enviar link da transmissão para aprovação<input id="youtubeLinkInput" type="url" placeholder="Cole o link do YouTube ao vivo" required></label><label>Nome/descrição (opcional)<input id="youtubeTitleInput" maxlength="120" placeholder="Ex.: Jogo ao vivo — Campo principal"></label><button class="primary" type="submit">📨 Enviar link</button><small class="muted">O link ficará disponível ao público somente após aprovação de um administrador ou moderador.</small></form>
+ ${canApprove?`<div class="youtube-approval-list"><h3>Links aguardando aprovação (${state.youtubeRequests.length})</h3>${state.youtubeRequests.length?state.youtubeRequests.map(x=>`<div class="youtube-request-row"><div><b>${esc(x.titulo||'Transmissão do YouTube')}</b><div><a href="${esc(x.youtube_url)}" target="_blank" rel="noopener">${esc(x.youtube_url)}</a></div><small class="muted">Enviado em ${fmtDate(x.criado_em)}</small></div><div class="youtube-request-actions"><button class="smallbtn primary" data-youtube-approve="${x.id}">✅ Aprovar</button><button class="smallbtn danger" data-youtube-reject="${x.id}">✖ Recusar</button><button class="smallbtn danger" data-youtube-delete="${x.id}">🗑️ Excluir</button></div></div>`).join(''):'<div class="muted">Nenhum link pendente.</div>'}</div>`:''}</section>`
+}
+async function submitYoutubeLink(e){e.preventDefault();const input=document.querySelector('#youtubeLinkInput');const title=document.querySelector('#youtubeTitleInput')?.value.trim()||'';const url=String(input?.value||'').trim();if(!youtubeEmbedUrl(url)){toast('Informe um link válido de vídeo ou transmissão do YouTube.','error');return}const btn=document.querySelector('#youtubeSubmitForm button[type="submit"]');if(btn)btn.disabled=true;const payload={competition_id:String(state.competition.id),youtube_url:url,titulo:title||null,status:'Pendente',enviado_por:state.session?.user?.id||null};const res=await supabase.from('youtube_live_streams').insert(payload);if(res.error){if(btn)btn.disabled=false;toast(`Falha ao enviar: ${res.error.message}`,'error');console.error('Erro ao enviar transmissão do YouTube:',res.error);return}document.querySelector('#youtubeSubmitForm')?.reset();await loadYoutubeStreams();render();toast('Link enviado para aprovação.','ok')}
+async function moderateYoutube(id,status){if(!canApproveYoutube()){toast('Somente administrador ou moderador aprovado pode decidir.','error');return}const normalized=status==='approved'?'Aprovado':'Rejeitado';const res=await supabase.from('youtube_live_streams').update({status:normalized,aprovado_por:state.session?.user?.id||null}).eq('id',id).eq('competition_id',String(state.competition.id));if(res.error){toast(`Não foi possível atualizar: ${res.error.message}`,'error');console.error('Erro ao moderar transmissão:',res.error);return}await loadYoutubeStreams();render();toast(status==='approved'?'Transmissão aprovada e publicada.':'Link recusado.','ok')}
+async function deleteYoutubeStream(id){
+ if(!canApproveYoutube()){toast('Somente administrador ou moderador aprovado pode excluir vídeos.','error');return;}
+ if(!window.confirm('Confirma excluir este vídeo/link? Esta ação não pode ser desfeita.'))return;
+ const res=await supabase.from('youtube_live_streams').delete().eq('id',id).eq('competition_id',String(state.competition.id));
+ if(res.error){toast(`Não foi possível excluir: ${res.error.message}`,'error');console.error('Erro ao excluir transmissão:',res.error);return;}
+ await loadYoutubeStreams();syncYoutubePersistentPlayer();render();toast('Vídeo/link excluído.','ok');
+}
+function ensureYoutubePersistentHost(){
+ let host=document.getElementById('youtubePersistentPlayer');if(host)return host;
+ host=document.createElement('div');host.id='youtubePersistentPlayer';host.className='youtube-persistent-player';
+ host.innerHTML='<div class="youtube-persistent-head"><strong>▶ YouTube ao vivo</strong><div class="youtube-persistent-actions"><button type="button" class="secondary" data-youtube-return>Voltar à Central ao vivo</button><button type="button" class="secondary" data-youtube-expand>⛶ Tela cheia</button></div></div><div class="youtube-player-frame-slot" id="youtubePersistentFrameSlot"></div>';
+ document.body.appendChild(host);
+ host.querySelector('[data-youtube-return]').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();state.selectedMatch=null;state.tab=state.tab==='ao_vivo'?'dashboard':'ao_vivo';render();if(state.tab==='ao_vivo')requestAnimationFrame(()=>document.querySelector('.youtube-live-panel')?.scrollIntoView({behavior:'auto',block:'start'}));});
+ host.querySelector('[data-youtube-expand]').addEventListener('click',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(host.requestFullscreen)await host.requestFullscreen();else toast('Tela cheia não é suportada neste navegador.','error');}catch(e){toast('Não foi possível ampliar o vídeo.','error');}});
+ return host;
+}
+function syncYoutubePersistentPlayer(){
+ const host=ensureYoutubePersistentHost(),slot=host.querySelector('#youtubePersistentFrameSlot');
+ const onLiveTab=state.tab==='ao_vivo';
+ host.classList.toggle('youtube-on-live-tab',onLiveTab);
+ if(onLiveTab)host.hidden=false;
+ /* Nunca mover o elemento que contém o iframe: reparentar o iframe pode reiniciar o YouTube.
+    Mantemos o host diretamente no body e usamos posicionamento absoluto na Central, para que
+    ele acompanhe a rolagem da página sem recriar nem mover o iframe. */
+ if(host.parentElement!==document.body)document.body.appendChild(host);
+ if(onLiveTab){
+   const main=document.querySelector('.layout > main');
+   if(main){
+     const header=main.querySelector(':scope > .app-header');
+     const mainRect=main.getBoundingClientRect();
+     const top=header?header.getBoundingClientRect().bottom+window.scrollY:mainRect.top+window.scrollY;
+     /* Tablet e computador: vídeo com largura total da área principal da aba.
+        Mantém o player fixo enquanto a Central ao vivo rola abaixo. */
+     const desktop=window.matchMedia('(min-width: 1024px)').matches;
+     host.style.setProperty('position','fixed','important');
+     const headerBottom=header?header.getBoundingClientRect().bottom:mainRect.top;
+     host.style.setProperty('top',Math.max(0,headerBottom+4)+'px','important');
+     host.style.setProperty('left',Math.max(0,mainRect.left)+'px','important');
+     host.style.setProperty('right','auto','important');host.style.setProperty('bottom','auto','important');
+     host.style.setProperty('width',Math.max(0,main.clientWidth)+'px','important');
+     host.style.setProperty('max-width',Math.max(0,main.clientWidth)+'px','important');
+     host.style.setProperty('min-width','0','important');
+     host.style.setProperty('height',desktop?'auto':'auto','important');
+     host.style.setProperty('margin','0','important');host.style.setProperty('padding',desktop?'6px':'8px','important');
+     host.style.setProperty('box-sizing','border-box','important');host.style.setProperty('z-index',desktop?'40':'99999','important');
+     host.style.setProperty('border-radius','0 0 12px 12px','important');
+     slot.style.setProperty('display','block','important');
+     slot.style.setProperty('width','100%','important');slot.style.setProperty('max-width','100%','important');
+     if(desktop){
+       /* Computador: vídeo ocupa toda a largura, mas fica limitado à faixa superior
+          entre o cabeçalho e os controles da Central ao vivo. */
+       const desktopVideoHeight=Math.max(190,Math.min(340,Math.round(window.innerHeight*0.36)));
+       host.style.setProperty('height',(desktopVideoHeight+12)+'px','important');
+       host.style.setProperty('max-height',(desktopVideoHeight+12)+'px','important');
+       slot.style.setProperty('height',desktopVideoHeight+'px','important');
+       slot.style.setProperty('max-height',desktopVideoHeight+'px','important');
+       slot.style.setProperty('aspect-ratio','auto','important');
+     }else{
+       host.style.setProperty('height','auto','important');
+       host.style.removeProperty('max-height');
+       slot.style.setProperty('height','auto','important');
+       slot.style.setProperty('aspect-ratio','16 / 9','important');
+       slot.style.removeProperty('max-height');
+     }
+     slot.style.setProperty('overflow','hidden','important');
+     const iframe=slot.querySelector('iframe');
+     if(iframe){iframe.style.setProperty('display','block','important');iframe.style.setProperty('width','100%','important');iframe.style.setProperty('height','100%','important');iframe.style.setProperty('border','0','important');}
+     const livePanel=main.querySelector('.youtube-live-panel');
+     const reserve=()=>{
+       if(state.tab!=='ao_vivo'||!host.isConnected||!main.isConnected)return;
+       const playerHeight=host.getBoundingClientRect().height+14;
+       if(livePanel)livePanel.style.setProperty('margin-top',playerHeight+'px','important');
+     };
+     reserve();
+     const frame=slot.querySelector('iframe');
+     if(frame&&!frame.dataset.controlsSpaceBound){frame.dataset.controlsSpaceBound='1';frame.addEventListener('load',()=>requestAnimationFrame(reserve));}
+     if(!host.dataset.desktopReserveResizeBound){
+       host.dataset.desktopReserveResizeBound='1';
+       window.addEventListener('resize',()=>requestAnimationFrame(reserve));
+     }
+   }
+ }else{
+   /* O vídeo deve aparecer somente na Central ao vivo.
+      Fora dessa aba, ocultar o host inteiro para não cobrir comandos em Jogos,
+      Atletas, Arbitragem e nas demais telas. O iframe é mantido no DOM para
+      evitar reiniciar a transmissão quando o usuário voltar à Central ao vivo. */
+   const oldLivePanel=document.querySelector('.youtube-live-panel');
+   if(oldLivePanel)oldLivePanel.style.removeProperty('margin-top');
+   const oldMain=document.querySelector('.layout > main');
+   if(oldMain){
+     oldMain.style.removeProperty('padding-top');
+     [...oldMain.children].filter(el=>!el.classList.contains('app-header')).forEach(el=>el.style.removeProperty('margin-top'));
+   }
+   host.hidden=true;
+   return;
+ }
+ const returnButton=host.querySelector('[data-youtube-return]');if(returnButton)returnButton.textContent=onLiveTab?'Voltar ao vídeo':'Voltar à Central ao vivo';
+ const stream=state.youtubeStream,streamId=stream?.id==null?'':String(stream.id);let frame=slot.querySelector('#youtubeLiveFrame');
+ /* Não remove nem recria o iframe em atualizações de estado transitórias. */
+ if(!streamId){if(frame){host.hidden=false;return;}host.hidden=true;return;}
+ /* Depois de criado, não substituir o iframe durante cliques/atualizações da interface.
+    A troca do src ou a recriação do iframe reinicia o vídeo do YouTube. */
+ if(!frame){const src=youtubeEmbedUrl(stream.youtube_url);if(!src){host.hidden=true;return;}frame=document.createElement('iframe');frame.id='youtubeLiveFrame';frame.dataset.youtubeStreamId=streamId;frame.src=src;frame.title='Transmissão ao vivo do YouTube';frame.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen';frame.allowFullscreen=true;frame.loading='eager';slot.appendChild(frame);}
+ host.hidden=false;
+}
+
+if(!window.__youtubePersistentResizeBound){window.__youtubePersistentResizeBound=true;window.addEventListener('resize',()=>{if(state.tab==='ao_vivo')syncYoutubePersistentPlayer();});}
+function ensureYoutubeStyles(){if(document.getElementById('youtubeLiveStyles'))return;const st=document.createElement('style');st.id='youtubeLiveStyles';st.textContent=`.youtube-live-panel{margin-bottom:14px}.youtube-player-wrap{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.youtube-player-frame-slot{width:100%;aspect-ratio:16/9;background:#101010;border-radius:12px;overflow:hidden}.youtube-player-frame-slot iframe{width:100%;height:100%;border:0;display:block}.youtube-submit-form{display:grid;grid-template-columns:minmax(180px,2fr) minmax(150px,1fr) auto;gap:10px;align-items:end;margin-top:14px;padding-top:12px;border-top:1px solid var(--line,#dfe7e2)}.youtube-submit-form label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700}.youtube-submit-form input{width:100%;min-width:0;padding:10px;border:1px solid #ccd8d1;border-radius:8px}.youtube-submit-form small{grid-column:1/-1}.youtube-approval-list{margin-top:16px}.youtube-request-row{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #e2e8e4}.youtube-request-row a{overflow-wrap:anywhere}.youtube-request-actions{display:flex;gap:6px;flex-shrink:0}.youtube-empty{padding:22px;text-align:center;background:#f5f8f6;border-radius:9px}@media(max-width:700px){.youtube-submit-form{grid-template-columns:1fr}.youtube-submit-form small{grid-column:auto}.youtube-request-row{align-items:flex-start;flex-direction:column}.youtube-request-actions{flex-wrap:wrap}}`;st.textContent+=`;#youtubePlayerWrap{position:fixed!important;top:100px!important;right:12px!important;bottom:auto!important;left:auto!important;width:min(320px,calc(100vw - 24px))!important;max-width:calc(100vw - 24px)!important;z-index:99999!important;background:#064b37!important;padding:8px!important;border-radius:12px!important;box-shadow:0 4px 18px #0005!important;box-sizing:border-box!important}#youtubePlayerFrameSlot{width:100%!important;aspect-ratio:16/9!important;height:auto!important;border-radius:8px!important;overflow:hidden!important}#youtubePlayerFrameSlot iframe{width:100%!important;height:100%!important}#youtubePlayerWrap [data-youtube-expand]{font-size:12px!important;padding:6px 8px!important;margin-top:4px!important}@media(max-width:700px){#youtubePlayerWrap{top:92px!important;right:8px!important;width:min(240px,calc(100vw - 16px))!important;max-width:calc(100vw - 16px)!important}}`;st.textContent+=`;#youtubePersistentPlayer{position:fixed!important;top:96px!important;right:10px!important;left:auto!important;bottom:auto!important;width:min(270px,calc(100vw - 20px))!important;max-width:calc(100vw - 20px)!important;z-index:99999!important;background:#064b37!important;color:#fff!important;padding:7px!important;border-radius:12px!important;box-shadow:0 4px 18px #0005!important;box-sizing:border-box!important}#youtubePersistentPlayer[hidden]{display:none!important}#youtubePersistentPlayer .youtube-persistent-head{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-bottom:5px;font-size:10px}#youtubePersistentPlayer .youtube-persistent-head button,#youtubePersistentPlayer>[data-youtube-expand]{font-size:10px!important;padding:4px 6px!important;white-space:normal!important}#youtubePersistentFrameSlot{width:100%!important;aspect-ratio:16/9!important;background:#111!important;border-radius:8px!important;overflow:hidden!important}#youtubePersistentFrameSlot iframe{width:100%!important;height:100%!important;display:block!important;border:0!important}.youtube-player-placeholder{padding:14px!important;margin:8px 0!important;text-align:center}.youtube-panel-actions{display:flex;flex-wrap:wrap;gap:8px}.youtube-panel-actions button{font-size:12px!important;padding:7px 10px!important}@media(max-width:700px){#youtubePersistentPlayer{top:94px!important;right:6px!important;width:min(210px,calc(100vw - 12px))!important;max-width:calc(100vw - 12px)!important}}`;st.textContent+=`;#youtubePersistentPlayer{position:fixed!important;top:98px!important;right:12px!important;left:auto!important;bottom:auto!important;width:240px!important;max-width:calc(100vw - 300px)!important;z-index:99999!important;background:#064b37!important;color:#fff!important;padding:6px!important;border-radius:10px!important;box-shadow:0 3px 12px #0004!important;box-sizing:border-box!important}#youtubePersistentPlayer[hidden]{display:none!important}#youtubePersistentPlayer .youtube-persistent-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:4px!important;margin-bottom:4px!important;font-size:10px!important}#youtubePersistentPlayer .youtube-persistent-head button{font-size:10px!important;padding:4px 5px!important;white-space:normal!important}#youtubePersistentFrameSlot{width:100%!important;aspect-ratio:16/9!important;height:auto!important;background:#111!important;border-radius:7px!important;overflow:hidden!important}#youtubePersistentFrameSlot iframe{width:100%!important;height:100%!important;display:block!important;border:0!important}#youtubePlayerWrap{display:none!important}@media(max-width:700px){#youtubePersistentPlayer{top:96px!important;right:8px!important;width:190px!important;max-width:calc(100vw - 296px)!important}}@media(max-width:560px){#youtubePersistentPlayer{width:160px!important;max-width:calc(100vw - 288px)!important;right:5px!important}};#youtubePersistentPlayer{position:fixed!important;top:104px!important;right:12px!important;left:auto!important;bottom:auto!important;width:230px!important;max-width:calc(100vw - 310px)!important;min-width:0!important;height:auto!important;max-height:none!important;transform:none!important;z-index:99999!important;box-sizing:border-box!important}#youtubePersistentPlayer[hidden]{display:none!important}#youtubePersistentFrameSlot{display:block!important;width:100%!important;height:auto!important;aspect-ratio:16/9!important;max-height:none!important}#youtubePersistentFrameSlot iframe{display:block!important;width:100%!important;height:100%!important;min-height:0!important;max-height:none!important;aspect-ratio:16/9!important}#youtubePlayerWrap{display:none!important}@media(max-width:900px){#youtubePersistentPlayer{top:100px!important;right:8px!important;width:190px!important;max-width:calc(100vw - 230px)!important}}@media(max-width:560px){#youtubePersistentPlayer{top:96px!important;right:6px!important;width:160px!important;max-width:calc(100vw - 220px)!important}}`;st.textContent+=`;/* ajuste final v3: o player nao pode ocupar a area dos botoes do painel */
+body>#youtubePersistentPlayer,body>#youtubePersistentPlayer.youtube-on-live-tab{
+ position:fixed!important;top:100px!important;right:8px!important;left:auto!important;bottom:auto!important;
+ width:190px!important;max-width:calc(100vw - 300px)!important;min-width:0!important;
+ height:auto!important;max-height:none!important;z-index:40!important;box-sizing:border-box!important;
+ padding:5px!important;border-radius:10px!important;overflow:hidden!important
+}
+body>#youtubePersistentPlayer .youtube-persistent-head{display:flex!important;gap:4px!important;margin:0 0 4px!important;font-size:9px!important}
+body>#youtubePersistentPlayer .youtube-persistent-head strong{font-size:9px!important}
+body>#youtubePersistentPlayer .youtube-persistent-head button{font-size:9px!important;padding:3px 4px!important;max-width:82px!important}
+body>#youtubePersistentPlayer #youtubePersistentFrameSlot{display:block!important;width:100%!important;height:auto!important;aspect-ratio:16/9!important}
+body>#youtubePersistentPlayer #youtubePersistentFrameSlot iframe{width:100%!important;height:100%!important}
+body>#youtubePersistentPlayer>[data-youtube-expand]{font-size:9px!important;padding:3px 5px!important}
+body>#youtubePlayerWrap{display:none!important}
+@media(max-width:900px){body>#youtubePersistentPlayer,body>#youtubePersistentPlayer.youtube-on-live-tab{top:96px!important;right:6px!important;width:155px!important;max-width:calc(100vw - 290px)!important}}
+@media(max-width:560px){body>#youtubePersistentPlayer,body>#youtubePersistentPlayer.youtube-on-live-tab{top:94px!important;right:5px!important;width:125px!important;max-width:calc(100vw - 285px)!important;padding:4px!important}}
+
+body>#youtubePersistentPlayer{position:fixed!important;top:8px!important;right:8px!important;left:auto!important;bottom:auto!important;width:180px!important;max-width:calc(100vw - 220px)!important;min-width:0!important;height:auto!important;max-height:none!important;z-index:40!important;padding:5px!important;box-sizing:border-box!important}
+body>#youtubePersistentPlayer .youtube-persistent-head{gap:4px!important;margin:0 0 4px!important;font-size:9px!important}
+body>#youtubePersistentPlayer .youtube-persistent-head strong{font-size:9px!important}
+body>#youtubePersistentPlayer .youtube-persistent-head button{font-size:9px!important;padding:3px 4px!important;max-width:85px!important}
+body>#youtubePersistentPlayer #youtubePersistentFrameSlot{width:100%!important;aspect-ratio:16/9!important;height:auto!important}
+body>#youtubePersistentPlayer #youtubePersistentFrameSlot iframe{width:100%!important;height:100%!important}
+body>#youtubePersistentPlayer>[data-youtube-expand]{font-size:9px!important;padding:3px 5px!important}
+/* Na Central ao vivo mantém o mesmo tamanho compacto; não expande sobre os controles. */
+body>#youtubePersistentPlayer.youtube-on-live-tab{position:fixed!important;top:8px!important;right:8px!important;left:auto!important;bottom:auto!important;width:180px!important;max-width:calc(100vw - 220px)!important;z-index:40!important;border-radius:10px!important}
+@media(max-width:900px){body>#youtubePersistentPlayer,body>#youtubePersistentPlayer.youtube-on-live-tab{top:6px!important;right:6px!important;width:155px!important;max-width:calc(100vw - 190px)!important}}
+@media(max-width:560px){body>#youtubePersistentPlayer,body>#youtubePersistentPlayer.youtube-on-live-tab{top:6px!important;right:5px!important;width:125px!important;max-width:calc(100vw - 155px)!important;padding:4px!important}}
+
+/* CORRECAO FINAL: player compacto; nunca ocupar a faixa do menu lateral nem cobrir controles */
+body>#youtubePersistentPlayer{position:fixed!important;top:98px!important;right:8px!important;left:auto!important;bottom:auto!important;width:220px!important;max-width:calc(100vw - 300px)!important;min-width:0!important;height:auto!important;max-height:none!important;margin:0!important;z-index:20!important;box-sizing:border-box!important;padding:5px!important}
+body>#youtubePersistentPlayer.youtube-on-live-tab{position:fixed!important;top:98px!important;right:8px!important;left:auto!important;bottom:auto!important;width:220px!important;max-width:calc(100vw - 300px)!important;min-width:0!important;height:auto!important;max-height:none!important;z-index:20!important;border-radius:10px!important}
+body>#youtubePersistentPlayer .youtube-persistent-head{gap:3px!important;margin:0 0 3px!important;font-size:9px!important}
+body>#youtubePersistentPlayer .youtube-persistent-head strong{font-size:9px!important}
+body>#youtubePersistentPlayer .youtube-persistent-head button{font-size:9px!important;padding:2px 4px!important;max-width:78px!important}
+body>#youtubePersistentPlayer #youtubePersistentFrameSlot{width:100%!important;height:auto!important;aspect-ratio:16/9!important}
+body>#youtubePersistentPlayer #youtubePersistentFrameSlot iframe{width:100%!important;height:100%!important}
+body>#youtubePersistentPlayer>[data-youtube-expand]{font-size:9px!important;padding:2px 4px!important}
+@media(max-width:900px){body>#youtubePersistentPlayer,body>#youtubePersistentPlayer.youtube-on-live-tab{top:98px!important;right:6px!important;width:180px!important;max-width:calc(100vw - 300px)!important}}
+@media(max-width:600px){body>#youtubePersistentPlayer,body>#youtubePersistentPlayer.youtube-on-live-tab{top:98px!important;right:5px!important;width:145px!important;max-width:calc(100vw - 300px)!important}}
+`+`
+/* V6: na aba Ao vivo, vídeo em fluxo normal, largura da área branca e rolagem da página; fora dela fica miniatura fixa. */
+main > #youtubePersistentPlayer.youtube-on-live-tab{position:relative!important;top:auto!important;right:auto!important;bottom:auto!important;left:auto!important;display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;height:auto!important;margin:0 0 14px!important;z-index:1!important;box-sizing:border-box!important;border-radius:0 0 12px 12px!important;box-shadow:0 2px 8px #0002!important;padding:10px!important}
+main > #youtubePersistentPlayer.youtube-on-live-tab .youtube-persistent-head{display:flex!important;align-items:center!important;justify-content:space-between!important;flex-wrap:wrap!important;gap:8px!important;font-size:14px!important;margin-bottom:8px!important}
+main > #youtubePersistentPlayer.youtube-on-live-tab .youtube-persistent-head strong{font-size:14px!important}
+main > #youtubePersistentPlayer.youtube-on-live-tab .youtube-persistent-head button{font-size:12px!important;max-width:none!important;padding:7px 10px!important}
+main > #youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot{width:100%!important;aspect-ratio:16/9!important;height:auto!important}
+main > #youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot iframe{width:100%!important;height:100%!important}
+main > #youtubePersistentPlayer.youtube-on-live-tab>[data-youtube-expand]{font-size:12px!important;padding:6px 9px!important;margin-top:6px!important}
+body > #youtubePersistentPlayer:not(.youtube-on-live-tab){position:fixed!important;top:96px!important;right:8px!important;left:auto!important;bottom:auto!important;width:180px!important;max-width:calc(100vw - 300px)!important;min-width:0!important;z-index:40!important}
+@media(max-width:900px){body > #youtubePersistentPlayer:not(.youtube-on-live-tab){width:155px!important;max-width:calc(100vw - 290px)!important}}
+@media(max-width:560px){body > #youtubePersistentPlayer:not(.youtube-on-live-tab){width:125px!important;max-width:calc(100vw - 285px)!important}}
+`;document.head.appendChild(st)}
+
+
+let gameRegistrationEvents=[], gameAthleteRegistrations=[], gameRegistrationLoaded=false, gameRegistrationLoading=false;
+async function refreshGameRegistrationView(){if(gameRegistrationLoading)return;gameRegistrationLoading=true;try{const [evRes,regRes]=await Promise.all([supabase.from('game_registration_events').select('*').order('game_date',{ascending:false}),supabase.from('game_athlete_registrations').select('*').order('registered_at',{ascending:false})]);if(evRes.error)throw evRes.error;if(regRes.error)throw regRes.error;gameRegistrationEvents=evRes.data||[];gameAthleteRegistrations=regRes.data||[];gameRegistrationLoaded=true;}catch(e){console.error(e);toast('Não foi possível carregar inscrições: '+(e.message||e),'error')}finally{gameRegistrationLoading=false;render()}}
+function gameRegistrationsView(){
+ if(!isAdmin())return '<section class="panel"><h2>Acesso restrito</h2><p class="muted">Esta área está disponível somente para o Administrador.</p></section>'
+ if(!gameRegistrationLoaded){if(!gameRegistrationLoading)Promise.resolve().then(refreshGameRegistrationView);return '<section class="panel"><h2>📝 Inscrições de Jogos</h2><p>Carregando jogos e inscrições...</p></section>'}
+ const admin=isAdmin();
+ const events=gameRegistrationEvents, regs=gameAthleteRegistrations;
+ const active=events.filter(e=>e.active && new Date()>=new Date(e.opens_at)&&new Date()<=new Date(e.closes_at));
+ const categoryLabel={prata:'Prata',ouro:'Ouro',diamante:'Diamante'};
+ const options=state.players.filter(p=>p.active!==false && p.birth_date && p.category).map(p=>`<option value="${p.id}">${esc(p.full_name||p.name)} — ${esc(p.birth_date)} — ${esc(categoryLabel[String(p.category).toLowerCase()]||p.category)}</option>`).join('');
+ return `<section class="panel"><div class="panelhead"><h2>📝 Inscrições de Jogos</h2><span class="tag">${events.length} jogos cadastrados</span></div>
+ ${admin?`<form id="gameRegistrationCreate" class="formgrid">
+ <label>Nome do jogo / evento<input name="title" required placeholder="Ex.: Torneio de futebol"></label>
+ <label>Data do jogo<input type="date" name="game_date" required></label>
+ <label>Categoria<select name="category" required><option value="prata">Prata</option><option value="ouro">Ouro</option><option value="diamante">Diamante</option></select></label>
+ <label>Abertura das inscrições<input type="datetime-local" name="opens_at" required></label>
+ <label>Fechamento das inscrições<input type="datetime-local" name="closes_at" required></label>
+ <label>Limite de atletas<input type="number" name="max_athletes" min="1" max="1000" value="100" required></label>
+ <label>Anos de nascimento permitidos (separados por vírgula)<input name="allowed_birth_years" required placeholder="Ex.: 1970,1971,1972"></label>
+ <div><button class="primary" type="submit">➕ Criar jogo e abrir inscrições</button></div></form>`:''}
+ <h3>Inscrições abertas</h3>
+ ${active.length?active.map(e=>`<div class="panel subpanel"><h3>${esc(e.title)} — ${esc(categoryLabel[e.category]||e.category)}</h3><p>Jogo: ${esc(e.game_date)} · Encerramento: ${fmtDate(e.closes_at)} · Limite: ${regs.filter(r=>r.event_id===e.id&&r.status==='Inscrito').length}/${e.max_athletes}</p>
+ <form class="gameRegistrationJoin formgrid" data-event-id="${e.id}"><label>Atleta cadastrado<select name="player_id" required><option value="">Selecione seu nome</option>${options}</select></label><div><button class="primary" type="submit">Confirmar inscrição</button></div></form></div>`).join(''):'<p class="muted">Não há inscrições abertas neste momento.</p>'}
+ <h3>Jogos cadastrados e banco de inscrições</h3>
+ <div class="tablewrap"><table><thead><tr><th>Jogo</th><th>Data</th><th>Categoria</th><th>Período de inscrição</th><th>Inscritos</th><th>Status</th></tr></thead><tbody>
+ ${events.map(e=>{const rr=regs.filter(r=>r.event_id===e.id&&r.status==='Inscrito');const open=e.active&&Date.now()>=new Date(e.opens_at).getTime()&&Date.now()<=new Date(e.closes_at).getTime();return `<tr><td>${esc(e.title)}</td><td>${esc(e.game_date)}</td><td>${esc(categoryLabel[e.category]||e.category)}</td><td>${fmtDate(e.opens_at)} – ${fmtDate(e.closes_at)}</td><td>${rr.length}/${e.max_athletes}</td><td>${open?'Aberta':e.active?'Fechada':'Inativa'}</td></tr>`}).join('')}
+ </tbody></table></div>
+ ${admin?`<h3>Banco de atletas inscritos</h3><div class="tablewrap"><table><thead><tr><th>Jogo</th><th>Atleta</th><th>Nascimento</th><th>Categoria</th><th>Data da inscrição</th></tr></thead><tbody>${regs.map(r=>`<tr><td>${esc(events.find(e=>e.id===r.event_id)?.title||'Jogo removido')}</td><td>${esc(r.player_name)}</td><td>${esc(r.birth_date||'—')}</td><td>${esc(categoryLabel[r.category]||r.category)}</td><td>${fmtDate(r.registered_at)}</td></tr>`).join('')}</tbody></table></div>`:''}
+ </section>`;
+}
+async function submitGameRegistrationCreate(form){
+ const f=new FormData(form),category=String(f.get('category')),years=String(f.get('allowed_birth_years')||'').split(',').map(x=>Number(x.trim())).filter(y=>Number.isInteger(y)&&y>=1900&&y<=2100);
+ if(!years.length){toast('Informe pelo menos um ano de nascimento válido.','error');return}
+ const opens=new Date(f.get('opens_at')),closes=new Date(f.get('closes_at'));
+ if(!(closes>opens)){toast('O fechamento deve ser posterior à abertura.','error');return}
+ const {error}=await supabase.from('game_registration_events').insert({title:String(f.get('title')).trim(),game_date:f.get('game_date'),opens_at:opens.toISOString(),closes_at:closes.toISOString(),max_athletes:Number(f.get('max_athletes')),category,allowed_birth_years:[...new Set(years)],created_by:state.session?.user?.id,active:true});
+ if(error){toast('Não foi possível criar o jogo: '+error.message,'error');return}
+ toast('Jogo cadastrado.');gameRegistrationLoaded=false;await refreshGameRegistrationView();
+}
+async function submitGameRegistrationJoin(form){
+ const f=new FormData(form),eventId=form.dataset.eventId,playerId=String(f.get('player_id'));
+ const p=state.players.find(x=>String(x.id)===playerId);if(!p){toast('Selecione um atleta cadastrado.','error');return}
+ const eRes=await supabase.from('game_registration_events').select('*').eq('id',eventId).single();const e=eRes.data;
+ if(!e){toast('Jogo não encontrado.','error');return}
+ const {error}=await supabase.from('game_athlete_registrations').insert({event_id:eventId,player_id:playerId,player_name:p.full_name||p.name,birth_date:p.birth_date,category:String(p.category).toLowerCase(),status:'Inscrito'});
+ if(error){toast(error.message.includes('duplicate')?'Este atleta já está inscrito neste jogo.':'Inscrição não realizada: '+error.message,'error');return}
+ toast('Inscrição realizada com sucesso.');gameRegistrationLoaded=false;await refreshGameRegistrationView();
+}
 function content(){
+  if(state.tab==='inscricoes_jogos') return isAdmin()?gameRegistrationsView():(state.tab='dashboard',`<section class="panel"><h2>Painel geral</h2><p class="muted">Acesso restrito à área de Inscrições de Jogos.</p></section>`)
   if(state.tab==='campeonatos') return competitionsView()
-  if(state.tab==='dashboard') return `<section class="public-portal-banner"><div><span class="status ao_vivo">● ACOMPANHAMENTO AO VIVO</span><h2>Resultados e informações dos jogos em tempo real</h2><p class="muted">Qualquer pessoa pode acompanhar placares, tempo de jogo, escalações, arbitragem e ocorrências sem fazer login.</p></div><button class="primary" data-tab-direct="ao_vivo">🔴 Ver jogos ao vivo</button></section><section class="grid4 dashboard-stats">${card('Times',state.teams.length,'seleções cadastradas')}${card('Atletas',state.players.length,'cadastros')}${card('Árbitros',state.referees.length,'cadastros')}${card('Jogos',state.matches.length,'na competição')}${card('Acessos',Number(state.siteAccessCount||0).toLocaleString('pt-BR'),'ao site')}</section><section class="panel hero"><div><span class="status">${state.competition?.status?.toUpperCase()||'ATIVA'}</span><h2>${esc(state.competition?.name||'Nenhum campeonato')}</h2><p class="muted">Central profissional para jogos, súmulas, escalações, arbitragem, classificação e acompanhamento em tempo real.</p></div><div class="hero-score">${state.matches.filter(m=>m.status==='ao_vivo').length}<small>partidas ao vivo</small></div></section><section class="panel"><h2>Seleções</h2><div class="flags">${state.teams.map(t=>`<span>${flag(t.name)} ${esc(t.name)}</span>`).join('')}</div></section><section class="panel"><h2>Próximos jogos</h2>${matchesTable(false,null,'columns')}</section>`
+  if(state.tab==='dashboard') return `<section class="public-portal-banner"><div><span class="status ao_vivo">● ACOMPANHAMENTO AO VIVO</span><h2>Resultados e informações dos jogos em tempo real</h2><p class="muted">Qualquer pessoa pode acompanhar placares, tempo de jogo, escalações, arbitragem e ocorrências sem fazer login.</p></div><div class="dashboard-live-actions"><button class="primary" data-tab-direct="ao_vivo">🔴 Ver jogos ao vivo</button><button class="secondary" data-tab-direct="ao_vivo">▶️ Assistir YouTube ao vivo</button></div></section><section class="grid4 dashboard-stats">${card('Times',state.teams.length,'seleções cadastradas')}${card('Atletas',state.players.length,'cadastros')}${card('Árbitros',state.referees.length,'cadastros')}${card('Jogos',state.matches.length,'na competição')}${card('Acessos',Number(state.siteAccessCount||0).toLocaleString('pt-BR'),'ao site')}</section><section class="panel hero"><div><span class="status">${state.competition?.status?.toUpperCase()||'ATIVA'}</span><h2>${esc(state.competition?.name||'Nenhum campeonato')}</h2><p class="muted">Central profissional para jogos, súmulas, escalações, arbitragem, classificação e acompanhamento em tempo real.</p></div><div class="hero-score">${state.matches.filter(m=>m.status==='ao_vivo').length}<small>partidas ao vivo</small></div></section><section class="panel"><h2>Seleções</h2><div class="flags">${state.teams.map(t=>`<span>${flag(t.name)} ${esc(t.name)}</span>`).join('')}</div></section><section class="panel"><h2>Próximos jogos</h2>${matchesTable(false,null,'columns')}</section>`
   if(state.tab==='jogos') return gamesView()
-  if(state.tab==='ao_vivo') return state.selectedMatch ? liveSheet() : `<section class="panel"><div class="panelhead"><div><h2>Central ao vivo</h2><p class="muted">Selecione uma partida em Jogos para abrir a súmula.</p></div></div>${matchesTable(true,null,'columns')}</section>`
+  if(state.tab==='ao_vivo') return `${youtubeLivePanel()}${state.selectedMatch ? liveSheet() : `<section class="panel"><div class="panelhead"><div><h2>Central ao vivo</h2><p class="muted">Selecione uma partida para acompanhar o placar e abrir a súmula. O vídeo do YouTube permanece disponível acima.</p></div></div>${matchesTable(true,null,'columns')}</section>`}`
   if(state.tab==='times') return list('Times',state.teams.map(t=>[flag(t.name)+' '+esc(t.name),t.country||'Seleção']), 'team')
   if(state.tab==='atletas') return list('Atletas',state.players.map(p=>[esc(p.full_name||p.name),(esc(teamName(p.team_id)))+' • '+esc(p.category||'')+' • '+esc(p.position||'')]), 'player')
-  if(state.tab==='arbitragem') return list('Equipe de arbitragem',state.referees.map(r=>[esc(r.name),esc(r.registration||'Árbitro')]), 'referee')
+  if(state.tab==='arbitragem') return list('Equipe de arbitragem',state.referees.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"pt-BR",{sensitivity:"base"})).map(r=>[esc(r.name),esc(r.registration||'Árbitro')]), 'referee')
   if(state.tab==='grupos') return groupStandingsView()
   if(state.tab==='classificacao') return classificationView('geral')
   if(state.tab==='patrocinadores') return sponsorsView()
   if(state.tab==='midia') return mediaView()
   if(state.tab==='relatorios') return reportsView()
   if(state.tab==='votacao') return publicVotingView()
-  if(state.tab==='banco_dados') return databaseView()
+  if(state.tab==='selecao_copa') return copaSelectionView()
+  if(state.tab==='banco_dados') return isAdmin()?databaseView():(state.tab='dashboard',dashboardView())
   if(state.tab==='moderadores') return moderatorsView()
 }
 function competitionStatusLabel(s){return ({active:'ATIVO',completed:'REALIZADO',archived:'ARQUIVADO',draft:'EM PREPARAÇÃO'})[s]||String(s||'ATIVO').toUpperCase()}
@@ -249,18 +546,29 @@ function gamesView(){
   const eliminatorias=state.matches.filter(m=>m.phase_type&&m.phase_type!=='classificatoria');
   const phaseOrder={quartas:1,semifinal:2,final:3}; const phaseSubOrder=name=>(name==='3º Lugar'?1:2);
   const phaseKeys=[...new Set(eliminatorias.map(m=>`${m.phase_name||'Fase seguinte'}|${m.phase_type||'mata-mata'}`))].sort((a,b)=>{const ta=a.split('|')[1],tb=b.split('|')[1];return (phaseOrder[ta]||99)-(phaseOrder[tb]||99)||phaseSubOrder(a.split('|')[0])-phaseSubOrder(b.split('|')[0])||a.localeCompare(b,'pt-BR')});
-  return `<section class="panel"><div class="panelhead"><div><h2>Calendário e partidas</h2><p class="muted">Os jogos da fase classificatória ficam separados das fases seguintes. Gols das fases seguintes entram na artilharia e nas estatísticas de gols das equipes.</p></div><div class="panel-actions">${canOperate()?'<button class="secondary" data-new-phase>🏆 Criar 2ª fase</button><button class="primary" data-crud="match">+ Novo jogo</button>':''}</div></div><div class="games-section-block"><div class="phase-head"><div><h3>📋 Fase classificatória</h3><p class="muted">Jogos que definem a classificação geral.</p></div><span class="tag">${classificatoria.length} jogo(s)</span></div>${classificatoria.length?matchesTable(true,m=>!m.phase_type||m.phase_type==='classificatoria','columns'):'<div class="empty">Nenhum jogo da fase classificatória.</div>'}</div>${phaseKeys.length?`<div class="games-next-phases"><div class="phase-head"><div><h3>🏆 Fases seguintes</h3><p class="muted">Quartas de Final, Semifinal e Final ficam em blocos separados.</p></div><span class="tag">${eliminatorias.length} jogo(s)</span></div>${phaseKeys.map(key=>{const [name,type]=key.split('|');const phaseMatches=eliminatorias.filter(m=>(m.phase_name||'Fase seguinte')===name&&(m.phase_type||'mata-mata')===type);return `<div class="games-section-block knockout-block"><div class="phase-head"><div><h3>${esc(name==='3º Lugar'?'Disputa de 3º Lugar':roundLabel(type))}</h3></div><span class="tag">${phaseMatches.length} jogo(s)</span></div>${matchesTable(true,m=>(m.phase_name||'Fase seguinte')===name&&(m.phase_type||'mata-mata')===type,'columns')}</div>`}).join('')}</div>`:'<div class="games-section-block"><div class="empty">Nenhuma fase seguinte criada.</div></div>'}</section>`
+  return `<section class="panel"><div class="panelhead"><div><h2>Calendário e partidas</h2><p class="muted">Os jogos da fase classificatória ficam separados das fases seguintes. Gols das fases seguintes entram na artilharia e nas estatísticas de gols das equipes.</p></div><div class="panel-actions">${canOperate()?'<button class="secondary" data-generate-groups>⚙️ Gerar jogos dos grupos</button><button class="secondary" data-new-phase>🏆 Criar próximas fases</button><button class="primary" data-crud="match">+ Novo jogo</button>':''}</div></div><div class="games-section-block"><div class="phase-head"><div><h3>📋 Fase classificatória</h3><p class="muted">Jogos que definem a classificação geral.</p></div><span class="tag">${classificatoria.length} jogo(s)</span></div>${classificatoria.length?matchesTable(true,m=>!m.phase_type||m.phase_type==='classificatoria','columns'):'<div class="empty">Nenhum jogo da fase classificatória.</div>'}</div>${phaseKeys.length?`<div class="games-next-phases"><div class="phase-head"><div><h3>🏆 Fases seguintes</h3><p class="muted">Quartas de Final, Semifinal e Final ficam em blocos separados.</p></div><span class="tag">${eliminatorias.length} jogo(s)</span></div>${phaseKeys.map(key=>{const [name,type]=key.split('|');const phaseMatches=eliminatorias.filter(m=>(m.phase_name||'Fase seguinte')===name&&(m.phase_type||'mata-mata')===type);return `<div class="games-section-block knockout-block"><div class="phase-head"><div><h3>${esc(name==='3º Lugar'?'Disputa de 3º Lugar':roundLabel(type))}</h3></div><span class="tag">${phaseMatches.length} jogo(s)</span></div>${matchesTable(true,m=>(m.phase_name||'Fase seguinte')===name&&(m.phase_type||'mata-mata')===type,'columns')}</div>`}).join('')}</div>`:'<div class="games-section-block"><div class="empty">Nenhuma fase seguinte criada.</div></div>'}</section>`
 }
 function matchStatusLabel(status){return status==='agendado'?'PARTIDA NÃO INICIADA':status==='ao_vivo'?'AO VIVO':status==='encerrado'?'ENCERRADA':status.toUpperCase()}
 function phaseLabel(m){return (!m?.phase_type||m.phase_type==='classificatoria')?'Fase classificatória':roundLabel(m.phase_type)}
 function phasesGamesView(){const phaseMap=new Map();state.matches.filter(m=>m.phase_name&&m.phase_type&&m.phase_type!=='classificatoria').forEach(m=>{const key=`${m.phase_name}|${m.phase_type}`;if(!phaseMap.has(key))phaseMap.set(key,{name:m.phase_name,type:m.phase_type,matches:[]});phaseMap.get(key).matches.push(m)});if(!phaseMap.size)return '';const phaseOrder={quartas:1,semifinal:2,final:3}; const phaseSubOrder=name=>(name==='3º Lugar'?1:2);return `<div class="phase-cards">${[...phaseMap.values()].sort((a,b)=>(phaseOrder[a.type]||99)-(phaseOrder[b.type]||99)||phaseSubOrder(a.name)-phaseSubOrder(b.name)||a.name.localeCompare(b.name,'pt-BR')).map(p=>`<div class="phase-card"><div><h3>${esc(p.name==='3º Lugar'?'Disputa de 3º Lugar':roundLabel(p.type))}</h3><p class="muted">${p.matches.length} jogo(s)</p></div><div class="phase-mini-list">${p.matches.sort((a,b)=>(a.bracket_order||0)-(b.bracket_order||0)).map((m,i)=>`<div><b>${m.phase_type==='final'&&Number(m.bracket_order||1)===2?'3º Lugar':'Jogo '+String(m.bracket_order||i+1).padStart(2,'0')}</b> · ${esc(m.home_source||teamName(m.home_team_id))} × ${esc(m.away_source||teamName(m.away_team_id))}</div>`).join('')}</div></div>`).join('')}</div>`}
 function roundLabel(v){return ({quartas:'Quartas de Final',semifinal:'Semifinal',final:'Final'})[v]||String(v||'').toUpperCase()}
-function matchesTable(selectable=false,filterFn=null,layout='table'){const source=(filterFn?state.matches.filter(filterFn):state.matches);if(!source.length)return `<div class="empty">Nenhum jogo cadastrado ainda.</div>`;const rows=source.map(m=>{const h=m.home_team_id?teamName(m.home_team_id):(m.home_source||'A definir'),a=m.away_team_id?teamName(m.away_team_id):(m.away_source||'A definir');const unresolved=!m.home_team_id||!m.away_team_id;const staffActions=canOperate()?`${m.status==='encerrado'?`<button class="smallbtn" data-reopen-match="${m.id}">↩ Reabrir</button>`:`<button class="smallbtn" data-edit-crud="match" data-id="${m.id}">✏️ Alterar</button>`}${m.status!=='ao_vivo'?`<button class="smallbtn" data-not-started="${m.id}">⏳ Não iniciada</button>`:''}`:'';const actions=selectable?`${staffActions}${!unresolved?`<button class="smallbtn primary" data-open-match="${m.id}">${m.status==='ao_vivo'?'🔴 Acompanhar ao vivo':'👁️ Ver partida'}</button>`:`<span class="muted">Aguardando definição</span>`}`:'';return {m,h,a,unresolved,actions};});if(layout==='columns')return `<div class="match-columns">${rows.map(({m,h,a,unresolved,actions})=>`<article class="match-column-card ${m.status==='ao_vivo'?'is-live':''}"><div class="match-col-head"><span class="tag">${esc(phaseLabel(m))}</span><span class="tag ${m.status}">${matchStatusLabel(m.status)}</span></div><div class="match-col-date">📅 ${fmtDate(m.scheduled_at)}</div><div class="match-col-teams"><div>${m.home_team_id?flag(h):'🏆'} <b>${esc(h)}</b></div><strong>${m.home_score||0} × ${m.away_score||0}</strong><div><b>${esc(a)}</b> ${m.away_team_id?flag(a):'🏆'}</div></div>${selectable?`<div class="match-col-actions">${actions}</div>`:''}</article>`).join('')}</div>`;return `<div class="tablewrap"><table><tr><th>Fase</th><th>Data</th><th>Jogo</th><th>Placar</th><th>Status</th>${selectable?'<th>Ações</th>':''}</tr>${rows.map(({m,h,a,actions})=>`<tr><td><span class="tag">${esc(phaseLabel(m))}</span></td><td>${fmtDate(m.scheduled_at)}</td><td>${m.home_team_id?flag(h):'🏆'} <b>${esc(h)}</b> × <b>${esc(a)}</b> ${m.away_team_id?flag(a):'🏆'}</td><td><b>${m.home_score||0} × ${m.away_score||0}</b></td><td><span class="tag ${m.status}">${matchStatusLabel(m.status)}</span></td>${selectable?`<td>${actions}</td>`:''}</tr>`).join('')}</table></div>`}
+function matchesTable(selectable=false,filterFn=null,layout='table'){const source=(filterFn?state.matches.filter(filterFn):state.matches);if(!source.length)return `<div class="empty">Nenhum jogo cadastrado ainda.</div>`;const rows=source.map(m=>{const h=m.home_team_id?teamName(m.home_team_id):(m.home_source||'A definir'),a=m.away_team_id?teamName(m.away_team_id):(m.away_source||'A definir');const unresolved=!m.home_team_id||!m.away_team_id;const staffActions=canOperate()?`${m.status==='encerrado'?`<button class="smallbtn" data-reopen-match="${m.id}">↩ Reabrir</button>`:`<button class="smallbtn" data-edit-crud="match" data-id="${m.id}">✏️ Alterar</button>`}${m.status!=='ao_vivo'?`<button class="smallbtn" data-not-started="${m.id}">⏳ Não iniciada</button>`:''}${isAdmin()?`<button class="smallbtn danger" data-delete-match="${m.id}">🗑️ Excluir jogo</button>`:''}`:'';const actions=selectable?`${staffActions}${!unresolved?`<button class="smallbtn primary" data-open-match="${m.id}">${m.status==='ao_vivo'?'🔴 Acompanhar ao vivo':'👁️ Ver partida'}</button>`:`<span class="muted">Aguardando definição</span>`}`:'';return {m,h,a,unresolved,actions};});if(layout==='columns')return `<div class="match-columns">${rows.map(({m,h,a,unresolved,actions})=>`<article class="match-column-card ${m.status==='ao_vivo'?'is-live':''}"><div class="match-col-head"><span class="tag">${esc(phaseLabel(m))}</span><span class="tag ${m.status}">${matchStatusLabel(m.status)}</span></div><div class="match-col-date">📅 ${fmtDate(m.scheduled_at)}</div><div class="match-col-teams"><div>${m.home_team_id?flag(h):'🏆'} <b>${esc(h)}</b></div><strong>${m.home_score||0} × ${m.away_score||0}</strong><div><b>${esc(a)}</b> ${m.away_team_id?flag(a):'🏆'}</div></div>${selectable?`<div class="match-col-actions">${actions}</div>`:''}</article>`).join('')}</div>`;if(layout==='report')return `<div class="tablewrap report-games-wrap"><table class="report-games-table"><thead><tr><th>Fase</th><th>Data</th><th>Equipe 1</th><th>Equipe 2</th><th>Placar</th><th>Status</th>${selectable?'<th>Ações</th>':''}</tr></thead><tbody>${rows.map(({m,h,a,actions})=>`<tr><td><span class="tag">${esc(phaseLabel(m))}</span></td><td>${fmtDate(m.scheduled_at)}</td><td class="report-games-team">${m.home_team_id?flag(h):'🏆'} <b>${esc(h)}</b></td><td class="report-games-team">${m.away_team_id?flag(a):'🏆'} <b>${esc(a)}</b></td><td><b>${m.home_score||0} × ${m.away_score||0}</b></td><td><span class="tag ${m.status}">${matchStatusLabel(m.status)}</span></td>${selectable?`<td>${actions}</td>`:''}</tr>`).join('')}</tbody></table></div>`;return `<div class="tablewrap"><table><tr><th>Fase</th><th>Data</th><th>Jogo</th><th>Placar</th><th>Status</th>${selectable?'<th>Ações</th>':''}</tr>${rows.map(({m,h,a,actions})=>`<tr><td><span class="tag">${esc(phaseLabel(m))}</span></td><td>${fmtDate(m.scheduled_at)}</td><td>${m.home_team_id?flag(h):'🏆'} <b>${esc(h)}</b> × <b>${esc(a)}</b> ${m.away_team_id?'':'🏆'}</td><td><b>${m.home_score||0} × ${m.away_score||0}</b></td><td><span class="tag ${m.status}">${matchStatusLabel(m.status)}</span></td>${selectable?`<td>${actions}</td>`:''}</tr>`).join('')}</table></div>`}
 
+function openGroupGamesModal(){
+ if(!canOperate())return;const groups=state.groups.slice().sort((a,b)=>a.position-b.position);const groupedTeams=groups.reduce((n,g)=>n+state.teams.filter(t=>String(t.group_id)===String(g.id)).length,0);
+ document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="groupGamesModal"><div class="modalbox config-modal"><button class="close" data-close>×</button><div class="eyebrow">GERAÇÃO AUTOMÁTICA</div><h2>Gerar jogos dos grupos</h2><p class="muted">O sistema criará as partidas com base nos times vinculados aos grupos.</p><label>Modelo de confrontos<select id="ggMode"><option value="same">Jogos somente entre times do mesmo grupo</option><option value="cross">Confrontos entre grupos</option></select></label><label>Confrontos entre grupos<select id="ggCrossMode"><option value="rank">Posições equivalentes (1º do Grupo A × 1º do Grupo B etc.)</option><option value="all">Todos contra todos entre grupos</option></select></label><label>Quantidade de jogos<select id="ggLegs"><option value="1">Somente ida</option><option value="2">Ida e volta</option></select></label><label>Quantidade de times classificados por grupo<input id="ggQualifiers" type="number" min="1" max="32" value="2"></label><label>Data/hora inicial (opcional)<input id="ggDate" type="datetime-local"></label><div class="notice">${groups.length} grupo(s) • ${state.teams.length} time(s) • ${groupedTeams} time(s) vinculados a grupos. A quantidade de classificados será usada nas próximas fases.</div><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-generate-groups-confirm>⚽ Gerar jogos</button></div></div></div>`);
+}
+async function generateGroupGames(){
+ if(!canOperate()||!state.competition)return;const mode=document.querySelector('#ggMode')?.value||'same';const crossMode=document.querySelector('#ggCrossMode')?.value||'rank';const legs=Number(document.querySelector('#ggLegs')?.value)||1;const qualifiers=Math.max(1,Math.min(32,Number(document.querySelector('#ggQualifiers')?.value)||2));const dt=document.querySelector('#ggDate')?.value||'';const scheduled_at=dt?new Date(dt).toISOString():null;const groups=state.groups.slice().sort((a,b)=>a.position-b.position);let pairs=[];
+ if(mode==='same'){for(const g of groups){const teams=state.teams.filter(t=>String(t.group_id)===String(g.id));for(let i=0;i<teams.length;i++)for(let j=i+1;j<teams.length;j++)pairs.push({h:teams[i],a:teams[j],group:g.id});}}
+ else {const active=groups.filter(g=>state.teams.some(t=>String(t.group_id)===String(g.id)));const lists=active.map(g=>state.teams.filter(t=>String(t.group_id)===String(g.id)));if(crossMode==='rank'){const max=Math.max(0,...lists.map(a=>a.length));for(let pos=0;pos<max;pos++)for(let i=0;i<lists.length;i++)for(let j=i+1;j<lists.length;j++)if(lists[i][pos]&&lists[j][pos])pairs.push({h:lists[i][pos],a:lists[j][pos],group:null});}else for(let i=0;i<lists.length;i++)for(let j=i+1;j<lists.length;j++)for(const h of lists[i])for(const a of lists[j])pairs.push({h,a,group:null});}
+ if(!pairs.length)return toast('Não há times suficientes vinculados aos grupos para gerar jogos.','error');if(legs===2)pairs=pairs.flatMap(p=>[p,{...p,h:p.a,a:p.h,returnLeg:true}]);const existing=state.matches.filter(m=>!m.phase_type||m.phase_type==='classificatoria');if(!await askConfirm(`${existing.length?`Já existem ${existing.length} jogos. `:''}Gerar ${pairs.length} novos jogos (${legs===2?'ida e volta':'somente ida'}) sem apagar os existentes?`))return;
+ const rows=pairs.map((p,i)=>({competition_id:state.competition.id,group_id:p.group||null,home_team_id:p.h.id,away_team_id:p.a.id,scheduled_at,status:'agendado',home_score:0,away_score:0,phase_type:'classificatoria',phase_name:'Classificatória',bracket_order:existing.length+i+1,field_name:null}));const res=await supabase.from('matches').insert(rows);if(res.error)return toast('Erro ao gerar jogos: '+res.error.message,'error');const phases=Array.isArray(state.competition.phases)?state.competition.phases.slice():[];const idx=phases.findIndex(p=>p&&p.type==='classificatoria');const cfg={name:'Classificatória',type:'classificatoria',qualifiers_per_group:qualifiers,group_mode:mode,cross_mode:crossMode,legs};if(idx>=0)phases[idx]={...phases[idx],...cfg};else phases.unshift(cfg);const saved=await supabase.from('competitions').update({phases}).eq('id',state.competition.id);if(saved.error)console.warn('Jogos criados, configuração não salva:',saved.error.message);document.querySelector('#groupGamesModal')?.remove();await load();toast(`${rows.length} jogos gerados. Classificados por grupo: ${qualifiers}.`);
+}
 function openPhaseModal(){
   if(!canOperate())return;
   const standings=calcStandings().slice(0,8);
-  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="phaseModal"><div class="modalbox config-modal"><button class="close" data-close>×</button><div class="eyebrow">2ª FASE</div><h2>Criar fase eliminatória</h2><p class="muted">A configuração abaixo segue o modelo da competição: quartas 1º×8º, 2º×7º, 3º×6º e 4º×5º; depois semifinal e final pelos vencedores.</p><label>Nome da fase<input id="phaseName" value="2ª Fase" placeholder="Ex.: 2ª Fase"></label><label>Definir fase<select id="phaseType"><option value="quartas">Quartas de Final</option><option value="semifinal">Semifinal</option><option value="final">Final</option></select></label><label>Forma de disputa<select id="phaseFormat"><option value="general_1_8">Classificação Geral — 1º × 8º, 2º × 7º, 3º × 6º, 4º × 5º</option><option value="winners_qf">Vencedores das Quartas — Jogo 1 × Jogo 4 e Jogo 2 × Jogo 3</option><option value="winner_semi">Vencedores das Semifinais — Jogo 1 × Jogo 2</option></select></label><label>Data/hora inicial (opcional)<input id="phaseDate" type="datetime-local"></label><div class="notice">Classificação geral disponível agora: <b>${standings.length}/8</b> equipes. Para criar as quartas, são necessárias 8 equipes classificadas.</div><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-phase-create>🏆 Criar jogos da fase</button></div></div></div>`);
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="phaseModal"><div class="modalbox config-modal"><button class="close" data-close>×</button><div class="eyebrow">2ª FASE</div><h2>Criar fase eliminatória</h2><p class="muted">A configuração abaixo segue o modelo da competição: quartas 1º×8º, 2º×7º, 3º×6º e 4º×5º; depois semifinal e final pelos vencedores.</p><label>Nome da fase<input id="phaseName" value="2ª Fase" placeholder="Ex.: 2ª Fase"></label><label>Definir fase<select id="phaseType"><option value="quartas">Quartas de Final</option><option value="semifinal">Semifinal</option><option value="final">Final</option></select></label><label>Forma de disputa<select id="phaseFormat"><option value="general_1_8">Classificação geral — 1º × 8º, 2º × 7º, 3º × 6º, 4º × 5º</option><option value="general_1_4">Classificação geral — 1º × 4º e 2º × 3º</option><option value="group_qualifiers">Classificados por grupo — cruzar posições dos grupos</option><option value="winners_qf">Vencedores das Quartas — Jogo 1 × Jogo 4 e Jogo 2 × Jogo 3</option><option value="winner_semi">Vencedores das Semifinais — Jogo 1 × Jogo 2</option></select></label><label>Quantidade de classificados por grupo<input id="phaseQualifiers" type="number" min="1" max="32" value="${Number((state.competition?.phases||[]).find(p=>p?.type==='classificatoria')?.qualifiers_per_group)||2}"></label><label>Data/hora inicial (opcional)<input id="phaseDate" type="datetime-local"></label><div class="notice">Classificação geral disponível agora: <b>${standings.length}</b> equipe(s). Escolha a fórmula adequada ao número de classificados.</div><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-phase-create>🏆 Criar jogos da fase</button></div></div></div>`);
 }
 
 async function createPhaseGames(){
@@ -283,6 +591,11 @@ async function createPhaseGames(){
       {h:standings[2].team.id,a:standings[5].team.id,hs:'3º Classificado Geral',as:'6º Classificado Geral'},
       {h:standings[3].team.id,a:standings[4].team.id,hs:'4º Classificado Geral',as:'5º Classificado Geral'}
     ];
+  }else if(format==='general_1_4'){
+    if(standings.length<4)return toast('São necessárias pelo menos 4 equipes classificadas para montar 1º×4º e 2º×3º.','error');
+    pairs=[{h:standings[0].team.id,a:standings[3].team.id,hs:'1º Classificado Geral',as:'4º Classificado Geral'},{h:standings[1].team.id,a:standings[2].team.id,hs:'2º Classificado Geral',as:'3º Classificado Geral'}];
+  }else if(format==='group_qualifiers'){
+    const q=Math.max(1,Math.min(32,Number(document.querySelector('#phaseQualifiers')?.value)||2));const groups=state.groups.slice().sort((a,b)=>a.position-b.position);const qualified=groups.map(g=>({g,rows:calcStandings(state.teams.filter(t=>String(t.group_id)===String(g.id)).map(t=>t.id)).slice(0,q)})).filter(x=>x.rows.length);if(qualified.length<2)return toast('São necessários pelo menos dois grupos com equipes classificadas.','error');const max=Math.min(...qualified.map(x=>x.rows.length));for(let pos=0;pos<max;pos++)for(let gi=0;gi<qualified.length;gi++)for(let gj=gi+1;gj<qualified.length;gj++)if(qualified[gi].rows[pos]&&qualified[gj].rows[pos])pairs.push({h:qualified[gi].rows[pos].team.id,a:qualified[gj].rows[pos].team.id,hs:`${pos+1}º ${qualified[gi].g.name}`,as:`${pos+1}º ${qualified[gj].g.name}`});if(!pairs.length)return toast('Não foi possível montar confrontos entre os grupos.','error');
   }else if(format==='winners_qf'){
     const qf=state.matches.filter(m=>m.competition_id===state.competition.id&&m.phase_type==='quartas').sort((a,b)=>(a.bracket_order||0)-(b.bracket_order||0));
     if(qf.length<4)return toast('Crie primeiro as 4 partidas das Quartas de Final.','error');
@@ -334,6 +647,8 @@ async function syncKnockoutBracket(){
   if(!state.competition||!state.matches.length)return;
   const matches=state.matches;
   const qf=matches.filter(m=>m.phase_type==='quartas').sort((a,b)=>(a.bracket_order||0)-(b.bracket_order||0));
+  // calcStandings considera jogos encerrados e ao_vivo da fase classificatória.
+  // Assim, partidas em andamento podem mudar provisoriamente os confrontos futuros.
   const standings=calcStandings();
   const rankingPairs=[
     [standings[0]?.team?.id||null,standings[7]?.team?.id||null],
@@ -389,8 +704,8 @@ async function resolvePhaseMatches(){
   await syncKnockoutBracket();
 }
 
-function calcStandings(teamIds=null){const rows=state.teams.filter(t=>!teamIds||teamIds.includes(t.id)).map(t=>({team:t,j:0,v:0,e:0,d:0,gp:0,gc:0,pts:0}));const map=new Map(rows.map(r=>[r.team.id,r]));state.matches.filter(m=>m.status==='encerrado'&&(!m.phase_type||m.phase_type==='classificatoria')).forEach(m=>{const h=map.get(m.home_team_id),a=map.get(m.away_team_id);if(!h||!a)return;h.j++;a.j++;h.gp+=m.home_score||0;h.gc+=m.away_score||0;a.gp+=m.away_score||0;a.gc+=m.home_score||0;if(m.home_score>m.away_score){h.v++;h.pts+=3;a.d++}else if(m.home_score<m.away_score){a.v++;a.pts+=3;h.d++}else{h.e++;a.e++;h.pts++;a.pts++}});return rows.sort((a,b)=>b.pts-a.pts||(b.gp-b.gc)-(a.gp-a.gc)||b.gp-a.gp||a.team.name.localeCompare(b.team.name))}
-function standingsTable(rows){return `<div class="tablewrap"><table><tr><th>#</th><th>Equipe</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GP</th><th>GC</th><th>SG</th><th>Pts</th></tr>${rows.map((r,i)=>`<tr><td><b>${i+1}</b></td><td>${flag(r.team.name)} ${esc(r.team.name)}</td><td>${r.j}</td><td>${r.v}</td><td>${r.e}</td><td>${r.d}</td><td>${r.gp}</td><td>${r.gc}</td><td>${r.gp-r.gc}</td><td><b>${r.pts}</b></td></tr>`).join('')}</table></div>`}
+function calcStandings(teamIds=null){const rows=state.teams.filter(t=>!teamIds||teamIds.includes(t.id)).map(t=>({team:t,j:0,v:0,e:0,d:0,gp:0,gc:0,pts:0,live:[]}));const map=new Map(rows.map(r=>[r.team.id,r]));state.matches.filter(m=>(m.status==='encerrado'||m.status==='ao_vivo')&&(!m.phase_type||m.phase_type==='classificatoria')).forEach(m=>{const h=map.get(m.home_team_id),a=map.get(m.away_team_id);if(!h||!a)return;const hs=Number(m.home_score)||0,as=Number(m.away_score)||0;h.j++;a.j++;h.gp+=hs;h.gc+=as;a.gp+=as;a.gc+=hs;if(m.status==='ao_vivo'){h.live.push({home:true,hs,as,id:m.id});a.live.push({home:false,hs,as,id:m.id})}if(hs>as){h.v++;h.pts+=3;a.d++}else if(hs<as){a.v++;a.pts+=3;h.d++}else{h.e++;a.e++;h.pts++;a.pts++}});return rows.sort((a,b)=>b.pts-a.pts||(b.gp-b.gc)-(a.gp-a.gc)||b.gp-a.gp||a.team.name.localeCompare(b.team.name,'pt-BR'))}
+function standingsTable(rows){const liveCount=rows.reduce((n,r)=>n+(r.live||[]).length,0);return `<div class="tablewrap"><table><tr><th>#</th><th>Equipe / placar ao vivo</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GP</th><th>GC</th><th>SG</th><th>Pts</th></tr>${rows.map((r,i)=>`<tr><td><b>${i+1}</b></td><td>${flag(r.team.name)} ${esc(r.team.name)}${(r.live||[]).map(l=>` <span class="live-standings-score" title="Placar ao vivo">🔴 <b>${l.home?l.hs:l.as} x ${l.home?l.as:l.hs}</b></span>`).join('')}</td><td>${r.j}</td><td>${r.v}</td><td>${r.e}</td><td>${r.d}</td><td>${r.gp}</td><td>${r.gc}</td><td>${r.gp-r.gc}</td><td><b>${r.pts}</b>${(r.live||[]).length?'<small class="provisional-points">* provisório</small>':''}</td></tr>`).join('')}</table></div>${liveCount?'<p class="muted" style="margin-top:10px">🔴 Placar e classificação provisórios durante a partida; o placar ao vivo desaparece quando o jogo for encerrado.</p>':''}`}
 function classificationTabs(active){return `<div class="class-tabs"><button class="${active==='grupo'?'active':''}" data-classification="grupo">Classificação por grupo</button><button class="${active==='geral'?'active':''}" data-classification="geral">Classificação geral</button></div>`}
 function groupStandingsView(){const groups=state.groups.slice().sort((a,b)=>a.position-b.position).filter(g=>g.position <= (state.competition?.group_count||2));return `<section class="panel"><div class="panelhead"><div><h2>Classificação por grupo</h2><p class="muted">Pontuação, confronto direto, saldo, gols marcados e gols sofridos.</p></div>${canOperate()?'<button class="primary" data-configure-competition>⚙️ Configurar grupos e fases</button>':''}</div>${classificationTabs('grupo')}${groups.map(g=>{const teams=state.teams.filter(t=>t.group_id===g.id);return `<div class="panel group-box"><h3>${esc(g.name)}</h3>${teams.length?standingsTable(calcStandings(teams.map(t=>t.id))):'<div class="empty">Nenhuma equipe neste grupo.</div>'}</div>`}).join('')}</section>`}
 function classificationView(active='geral'){return active==='grupo'?groupStandingsView():standingsView()}
@@ -440,20 +755,18 @@ function syncVotingResetState(){
   const localReset=localStorage.getItem(key)||'';
   if(localReset!==serverReset){
     localStorage.removeItem(`ouro_prata_vote_${cid}_campeonato`);
-    localStorage.removeItem(`ouro_prata_vote_${cid}_final`);
     localStorage.setItem(key,serverReset);
   }
 }
 async function resetPublicVoting(){
   if(!isAdmin())return toast('Somente o administrador pode zerar a votação.','error');
-  if(!await askConfirm('ATENÇÃO: esta ação apagará todos os votos do campeonato, das duas categorias. Confirma ZERAR A VOTAÇÃO?'))return;
+  if(!await askConfirm('ATENÇÃO: esta ação zerará a votação pública de Melhor atleta do campeonato e atualizará o relatório. Confirma?'))return;
   const res=await supabase.rpc('reset_championship_votes',{p_competition_id:state.competition.id});
   if(res.error)return toast(res.error.message||'Não foi possível zerar a votação.','error');
   const data=res.data||{};
   if(!data.ok)return toast(data.message||'Não foi possível zerar a votação.','error');
   localStorage.removeItem(voteLocalKey('campeonato'));
-  localStorage.removeItem(voteLocalKey('final'));
-  state.publicVotes=[];
+  state.publicVotes=(state.publicVotes||[]).filter(v=>v.vote_type!=='campeonato');
   const fresh=await supabase.from('competitions').select('*').eq('id',state.competition.id).single();
   if(!fresh.error&&fresh.data){
     state.competition=fresh.data;
@@ -481,22 +794,142 @@ function publicVoteCounts(type){const out={};(state.publicVotes||[]).filter(v=>v
 function publicVotingCandidates(type){
   if(type==='campeonato')return state.players.slice().sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
   const fm=finalMatch(); if(!fm?.home_team_id||!fm?.away_team_id)return [];
-  const tids=new Set([fm.home_team_id,fm.away_team_id]);
-  return state.players.filter(p=>tids.has(p.team_id)).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
+  const tids=new Set([String(fm.home_team_id),String(fm.away_team_id)]);
+  const lineupStatus=getCurrentSubstitutionStatusMap(fm.id);
+  const admin=isAdmin();
+  return state.players.filter(p=>{
+    if(!tids.has(String(p.team_id)))return false;
+    if(admin)return true; // Administrador consulta todos os atletas das equipes finalistas.
+    const status=String(lineupStatus[String(p.id)]||'').trim().toLowerCase();
+    return ['titular','reserva'].includes(status);
+  }).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
 }
 function publicVoteSearchText(p){return [p.full_name,p.name,p.nickname,teamName(p.team_id)].filter(Boolean).join(' ').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
 function publicVoteCard(type,title,description){
   const win=votingWindow(), counts=publicVoteCounts(type), candidates=publicVotingCandidates(type), chosen=localVote(type);
+  // Os nomes dos atletas só são exibidos durante o período oficial de votação.
+  const admin=isAdmin();
+  const adminAfterClose=admin&&win.phase==='after';
+  const candidatesVisible=win.open||admin;
   const closed=!win.open||!!chosen;
   const disabled=closed?'disabled':'';
-  const search=candidates.length?`<div class="public-vote-search"><span class="public-vote-search-icon">🔎</span><input type="search" inputmode="search" autocomplete="off" placeholder="Buscar atleta, sobrenome ou time..." aria-label="Buscar atleta, sobrenome ou time" data-vote-search="${type}"><button type="button" class="public-vote-search-clear" data-vote-search-clear="${type}" title="Limpar busca">×</button></div>`:'';
-  const list=candidates.map(p=>`<button class="public-vote-option ${chosen===String(p.id)?'selected':''}" data-public-vote="${p.id}" data-public-vote-type="${type}" data-vote-search-text="${esc(publicVoteSearchText(p))}" ${disabled}><span class="public-vote-player">${p.photo_url?`<img src="${esc(p.photo_url)}" alt="">`:flag(teamName(p.team_id))}<span><b>${esc(p.full_name||p.name||'Atleta')}</b><small>${esc(teamName(p.team_id)||'')} · ${esc(cat(p.category)||'')}</small></span></span><strong>${counts[p.id]||0}</strong></button>`).join('');
-  return `<div class="public-vote-card"><div class="public-vote-card-head"><div><span class="eyebrow">${type==='campeonato'?'🏆 CAMPEONATO':'🏅 FINAL'}</span><h3>${title}</h3><p class="muted">${description}</p></div><span class="tag">${Object.values(counts).reduce((a,b)=>a+b,0)} voto(s)</span></div>${type==='final'&&!candidates.length?`<div class="empty">A votação da final ficará disponível quando as duas equipes da final estiverem definidas.</div>`:candidates.length?`${search}<div class="public-vote-search-empty empty" data-vote-search-empty="${type}" hidden>Nenhum atleta ou time encontrado.</div><div class="public-vote-list" data-vote-list="${type}">${list}</div>`:`<div class="empty">Nenhum atleta disponível para votação.</div>`}<small class="public-vote-status">${chosen?'Seu voto nesta categoria já foi registrado.':win.label}</small></div>`
+  const search=candidatesVisible&&candidates.length?`<div class="public-vote-search"><span class="public-vote-search-icon">🔎</span><input type="search" inputmode="search" autocomplete="off" placeholder="Buscar atleta, sobrenome ou time..." aria-label="Buscar atleta, sobrenome ou time" data-vote-search="${type}"><button type="button" class="public-vote-search-clear" data-vote-search-clear="${type}" title="Limpar busca">×</button></div>`:'';
+  const list=(candidatesVisible?candidates:[]).map(p=>`<button class="public-vote-option ${chosen===String(p.id)?'selected':''}" data-public-vote="${p.id}" data-public-vote-type="${type}" data-vote-search-text="${esc(publicVoteSearchText(p))}" ${disabled}><span class="public-vote-player">${p.photo_url?`<img src="${esc(p.photo_url)}" alt="">`:flag(teamName(p.team_id))}<span><b>${esc(p.full_name||p.name||'Atleta')}</b><small>${esc(teamName(p.team_id)||'')} · ${esc(cat(p.category)||'')}</small></span></span><strong>${counts[p.id]||0}</strong></button>`).join('');
+  const phaseNotice=!win.open&&!admin?`<div class="empty">${win.phase==='before'?'Os nomes dos atletas serão exibidos somente durante o período de votação.':'Votação encerrada. O resultado está disponível exclusivamente em Relatórios.'}</div>`:'';
+  const totalVotes=Object.values(counts).reduce((a,b)=>a+b,0);
+  const publicClosedNotice='';
+  return `<div class="public-vote-card"><div class="public-vote-card-head"><div><span class="eyebrow">${type==='campeonato'?'🏆 CAMPEONATO':'🏅 FINAL'}</span><h3>${title}</h3><p class="muted">${description}</p></div>${win.open||admin?`<span class="tag">${totalVotes} voto(s)</span>`:''}</div>${!win.open&&!admin?phaseNotice:''}${!candidatesVisible?'':type==='final'&&!candidates.length?`<div class="empty">A votação da final ficará disponível quando as duas equipes da final estiverem definidas.</div>`:candidates.length?`${search}<div class="public-vote-search-empty empty" data-vote-search-empty="${type}" hidden>Nenhum atleta ou time encontrado.</div><div class="public-vote-list" data-vote-list="${type}">${list}</div>`:`<div class="empty">Nenhum atleta disponível para votação.</div>`}${win.open&&!admin?`<small class="public-vote-status">${chosen?'Seu voto nesta categoria já foi registrado.':win.label}</small>`:''}</div>`
+}
+function matchVotingView(){
+  const admin=isAdmin();
+  const configs=state.matchVotingConfigs||[];
+  const votes=state.matchPublicVotes||[];
+  const matches=state.matches.slice().sort((a,b)=>new Date(b.scheduled_at||0)-new Date(a.scheduled_at||0));
+  const dt=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}):'—';
+  const panels=matches.map(m=>{
+    const cfg=configs.find(c=>String(c.match_id)===String(m.id));
+    const teams=[state.teams.find(t=>String(t.id)===String(m.home_team_id)),state.teams.find(t=>String(t.id)===String(m.away_team_id))].filter(Boolean);
+    const now=Date.now(),start=cfg?.opens_at?new Date(cfg.opens_at).getTime():Infinity,end=cfg?.closes_at?new Date(cfg.closes_at).getTime():-Infinity;
+    const open=!!cfg?.active&&now>=start&&now<=end;
+    const phase=!cfg?'Ainda não configurada':now<start?'Aguardando abertura':now>end?'Encerrada':cfg.active?'Aberta':'Inativa';
+    const finished=String(m.status||'').toLowerCase()==='encerrado';
+    const adminAfterClose=admin&&!open&&phase==='Encerrada';
+    const candidatesVisible=open||admin;
+    const cards=teams.map(team=>{
+      const matchLineupRows=(state.lineups||[]).filter(l=>String(l.match_id)===String(m.id));
+      const lineupStatus=getCurrentSubstitutionStatusMap(m.id);
+      // Somente atletas explicitamente marcados como Titular ou Reserva na súmula
+      // podem receber votos. Ausente, Suspenso e atletas sem situação definida são bloqueados.
+      const roster=state.players.filter(p=>{
+        if(String(p.team_id)!==String(team.id))return false;
+        if(admin)return true; // Administrador visualiza todos os atletas da equipe.
+        const status=String(lineupStatus[String(p.id)]||'').trim().toLowerCase();
+        return ['titular','reserva'].includes(status);
+      }).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
+      const localKey=`ouro_prata_match_vote_${state.competition.id}_${m.id}_${team.id}`;
+      const already=false; // Supabase é a fonte da verdade; após reset, aparelhos podem votar novamente.
+      const teamVotes=votes.filter(v=>String(v.match_id)===String(m.id)&&String(v.team_id)===String(team.id));
+      const countByPlayer={};teamVotes.forEach(v=>{countByPlayer[String(v.player_id)]=(countByPlayer[String(v.player_id)]||0)+1});
+      const adminMode=adminAfterClose;
+      const radioDisabled=admin||already||!open;
+      const choices=(candidatesVisible?roster:[]).map(p=>`<label class="match-vote-player"><input type="radio" name="mv-${m.id}-${team.id}" value="${p.id}" ${radioDisabled?'disabled':''}><span>${p.nickname?`<b>${esc(p.nickname)}</b> — `:''}${esc(p.full_name||p.name||'Atleta')}</span><strong class="match-vote-count">${countByPlayer[String(p.id)]||0} voto(s)</strong></label>`).join('');
+      const action=!admin&&open
+        ? `<button class="primary" data-match-vote="${m.id}" data-match-vote-team="${team.id}" ${already||!roster.length?'disabled':''}>${already?'Voto já registrado':'Confirmar voto nesta equipe'}</button>`
+        : '';
+      const hiddenNotice='';
+      return `<div class="match-vote-team"><h4>${flag(team.name)} ${esc(team.name)}</h4>${hiddenNotice}${candidatesVisible?(choices||'<p class="muted">Nenhum atleta apto para votação: confira a Súmula / Escalação e marque os atletas como Titular ou Reserva.</p>'):''}${candidatesVisible?action:''}${already&&!adminMode?'<small class="public-vote-status">Este aparelho já votou nesta equipe nesta partida.</small>':''}</div>`;
+    }).join('');
+    const matchTotal=votes.filter(v=>String(v.match_id)===String(m.id)).length;
+    if(!open&&!admin){
+      return '';
+    }
+    return `<article class="match-voting-card" id="match-voting-${m.id}"><div class="match-voting-head"><div><h3>${esc(teamName(m.home_team_id))} x ${esc(teamName(m.away_team_id))}</h3><p class="muted">${dt(m.scheduled_at)} · ${esc(m.status||'')}</p><small>Votação pública: <b>${phase}</b>${cfg?` · ${dt(cfg.opens_at)} até ${dt(cfg.closes_at)}`:''}${open||admin?` · <b>Votos registrados: ${matchTotal}</b>`:''}</small></div>${admin?`<div class="panel-actions"><button class="secondary" data-match-voting-config="${m.id}">⚙️ ${cfg?'Alterar período':'Configurar período'}</button><button class="danger" data-match-voting-reset="${m.id}">🗑️ Zerar votos desta partida</button></div>`:''}</div><div class="match-voting-teams">${cards}</div></article>`;
+  }).join('');
+  return `<section class="panel"><div class="panelhead"><div><span class="eyebrow">VOTAÇÃO POR PARTIDA</span><h2>🗳️ Melhor atleta de cada partida</h2><p class="muted">A relação de atletas é carregada do cadastro das equipes. Os votos ficam registrados no banco de dados e aparecem em Relatórios.</p></div></div><div class="match-voting-list">${panels||'<div class="empty">Nenhuma partida cadastrada neste campeonato.</div>'}</div></section>`;
+}
+function openMatchVotingConfig(matchId){
+  if(!isAdmin())return toast('Somente o administrador pode configurar a votação.','error');
+  const m=state.matches.find(x=>String(x.id)===String(matchId));if(!m)return;
+  const cfg=(state.matchVotingConfigs||[]).find(c=>String(c.match_id)===String(matchId));
+  const start=cfg?.opens_at||new Date().toISOString(),end=cfg?.closes_at||new Date(Date.now()+86400000).toISOString();
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="matchVotingConfigModal"><div class="modalbox config-modal"><button class="close" data-close>×</button><div class="eyebrow">VOTAÇÃO POR PARTIDA</div><h2>${esc(teamName(m.home_team_id))} x ${esc(teamName(m.away_team_id))}</h2><label>Data e hora de início<input id="matchVoteStart" type="datetime-local" value="${localDateTimeInputValue(start)}" required></label><label>Data e hora de encerramento<input id="matchVoteEnd" type="datetime-local" value="${localDateTimeInputValue(end)}" required></label><label><input type="checkbox" id="matchVoteActive" ${cfg?.active===false?'':'checked'}> Ativar votação pública</label><div class="notice">O horário utilizado pelo sistema é o horário de Brasília (UTC−3).</div><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-match-voting-save="${m.id}">💾 Salvar período</button></div></div></div>`);
+}
+async function saveMatchVotingConfig(matchId){
+  if(!isAdmin())return toast('Somente o administrador pode configurar a votação.','error');
+  const a=document.querySelector('#matchVoteStart')?.value,b=document.querySelector('#matchVoteEnd')?.value;
+  if(!a||!b)return toast('Informe início e encerramento.','error');
+  const start=new Date(a),end=new Date(b);if(!(end>start))return toast('O encerramento deve ser posterior ao início.','error');
+  const payload={competition_id:state.competition.id,match_id:matchId,opens_at:start.toISOString(),closes_at:end.toISOString(),active:!!document.querySelector('#matchVoteActive')?.checked,updated_at:new Date().toISOString()};
+  const {data,error}=await supabase.from('match_voting_configs').upsert(payload,{onConflict:'match_id'}).select().single();
+  if(error)return toast('Não foi possível salvar. Execute o SQL da versão V43 no Supabase: '+error.message,'error');
+  state.matchVotingConfigs=[...(state.matchVotingConfigs||[]).filter(c=>String(c.match_id)!==String(matchId)),data];
+  document.querySelector('#matchVotingConfigModal')?.remove();render();toast('Período da votação por partida salvo.','ok');
+}
+async function refreshMatchVotes(){
+  const refreshed=await supabase.from('match_public_votes').select('match_id,player_id,team_id');
+  if(!refreshed.error)state.matchPublicVotes=refreshed.data||[];
+}
+async function submitMatchPublicVote(matchId,teamId){
+  const radio=document.querySelector(`input[name="mv-${CSS.escape(String(matchId))}-${CSS.escape(String(teamId))}"]:checked`);
+  if(!radio)return toast('Marque o botão ao lado de um atleta desta equipe.','error');
+  const cfg=(state.matchVotingConfigs||[]).find(c=>String(c.match_id)===String(matchId));const now=Date.now();
+  if(!cfg?.active||now<new Date(cfg.opens_at).getTime()||now>new Date(cfg.closes_at).getTime())return toast('A votação desta partida não está aberta.','error');
+  const player=state.players.find(p=>String(p.id)===String(radio.value));if(!player||String(player.team_id)!==String(teamId))return toast('Atleta inválido para esta equipe.','error');
+  const deviceId=voteDeviceId();
+  const res=await supabase.rpc('register_match_public_vote',{p_competition_id:state.competition.id,p_match_id:matchId,p_team_id:teamId,p_player_id:player.id,p_device_id:deviceId});
+  if(res.error)return toast('Não foi possível registrar o voto. Execute o SQL da versão V43 no Supabase: '+res.error.message,'error');
+  if(!res.data?.ok)return toast(res.data?.message||'Voto não registrado.','error');
+  localStorage.setItem(`ouro_prata_match_vote_${state.competition.id}_${matchId}_${teamId}`,'1');
+  await refreshMatchVotes();render();toast('Voto registrado com sucesso!','ok');
+}
+async function submitMatchAdminVote(matchId,teamId){
+  if(!isAdmin())return toast('Somente o administrador pode registrar voto em partida encerrada.','error');
+  const m=state.matches.find(x=>String(x.id)===String(matchId));if(!m||String(m.status||'').toLowerCase()!=='encerrado')return toast('A votação administrativa só está disponível para partidas encerradas.','error');
+  const radio=document.querySelector(`input[name="mv-${CSS.escape(String(matchId))}-${CSS.escape(String(teamId))}"]:checked`);
+  if(!radio)return toast('Marque o botão ao lado do atleta escolhido.','error');
+  const player=state.players.find(p=>String(p.id)===String(radio.value));if(!player||String(player.team_id)!==String(teamId))return toast('Atleta inválido para esta equipe.','error');
+  const res=await supabase.rpc('register_match_admin_vote',{p_competition_id:state.competition.id,p_match_id:matchId,p_player_id:player.id,p_team_id:teamId});
+  if(res.error)return toast('Não foi possível registrar o voto administrativo. Execute o SQL de correção V46 e confira o e-mail administrador: '+res.error.message,'error');
+  if(!res.data?.ok)return toast(res.data?.message||'Voto administrativo não registrado.','error');
+  await refreshMatchVotes();render();toast('Voto do administrador registrado para '+teamName(teamId)+'.','ok');
+}
+async function resetMatchVotes(matchId){
+  if(!isAdmin())return toast('Somente o administrador pode zerar os votos.','error');
+  const m=state.matches.find(x=>String(x.id)===String(matchId));if(!m)return toast('Partida não encontrada.','error');
+  if(!await askConfirm(`Confirma zerar todos os votos de ${teamName(m.home_team_id)} x ${teamName(m.away_team_id)}? Os votos das demais partidas e da final serão preservados.`))return;
+  const res=await supabase.rpc('reset_match_public_votes',{p_competition_id:state.competition.id,p_match_id:matchId});
+  if(res.error)return toast('Não foi possível zerar os votos. Execute reset_match_votes_V46.sql no Supabase: '+res.error.message,'error');
+  if(!res.data?.ok)return toast(res.data?.message||'Não foi possível zerar os votos.','error');
+  state.matchPublicVotes=(state.matchPublicVotes||[]).filter(v=>String(v.match_id)!==String(matchId));
+  render();toast(`Votação da partida zerada. ${Number(res.data.deleted||0)} voto(s) removido(s).`,'ok');
 }
 function publicVotingView(){
   const win=votingWindow();
-  const adminButton=isAdmin()?'<div class="voting-admin-actions"><button class="secondary" data-voting-config>⚙️ Configurar período</button><button class="danger" data-voting-reset>🗑️ Zerar votação</button></div>':'';
-  return `<section class="panel public-voting-page"><div class="panelhead"><div><span class="eyebrow">VOTAÇÃO PÚBLICA</span><h2>🏆 Melhor atleta do campeonato</h2><p class="muted">Cada celular/navegador poderá registrar somente 01 voto para cada categoria: campeonato e final.</p></div><div class="panel-actions"><span class="status ${win.open?'ao_vivo':''}">${win.open?'● VOTAÇÃO ABERTA':'○ '+(win.phase==='before'?'AGUARDANDO ABERTURA':'ENCERRADA')}</span>${adminButton}</div></div><div class="public-voting-period"><b>Período:</b> ${win.start.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})} até ${win.end.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}. <span>São permitidos no máximo 02 votos por dispositivo: 01 em cada categoria.</span></div><div class="public-voting-grid">${publicVoteCard('campeonato','Melhor atleta do campeonato','Escolha 01 atleta entre todos os atletas inscritos na competição.')}${publicVoteCard('final','Melhor atleta da final','Escolha 01 atleta entre os atletas das duas equipes classificadas para a final.')}</div></section>`
+  const admin=isAdmin();
+  const adminButton=admin?'<div class="voting-admin-actions"><button class="secondary" data-voting-config>⚙️ Configurar período da votação da final</button></div>':'';
+  const matchPanel=matchVotingView();
+  if(!win.open&&!admin)return matchPanel;
+  return `${matchPanel}<section class="panel public-voting-page"><div class="panelhead"><div><span class="eyebrow">VOTAÇÃO DA FINAL</span><h2>🏅 Melhor atleta da final</h2><p class="muted">Esta votação permanece separada da votação por partida. A votação de melhor atleta do campeonato foi removida.</p></div><div class="panel-actions"><span class="status ${win.open?'ao_vivo':''}">${win.open?'● VOTAÇÃO ABERTA':'○ '+(win.phase==='before'?'AGUARDANDO ABERTURA':'ENCERRADA')}</span>${adminButton}</div></div><div class="public-voting-period"><b>Período:</b> ${win.start.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})} até ${win.end.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}.</div><div class="public-voting-grid">${publicVoteCard('final','Melhor atleta da final','Escolha 01 atleta entre os atletas das duas equipes classificadas para a final.')}</div></section>`;
 }
 async function submitPublicVote(type,playerId,button){
   const win=votingWindow(); if(!win.open)return toast(win.label,'error');
@@ -511,16 +944,79 @@ async function submitPublicVote(type,playerId,button){
   render(); toast('Voto registrado com sucesso.','ok');
 }
 
-function mediaView(){const photos=state.media.filter(x=>x.category==='foto'),videos=state.media.filter(x=>x.category==='video'),files=state.media.filter(x=>!['foto','video'].includes(x.category));return `<section class="panel"><div class="panelhead"><div><h2>Fotos / Arquivos / Vídeos</h2><p class="muted">Biblioteca oficial da Copa.</p></div>${canOperate()?'<button class="primary" data-media-new>+ Adicionar foto, vídeo ou arquivo</button>':''}</div><h3>Fotos</h3><div class="media-grid">${photos.length?photos.map(mediaCard).join(''):'<div class="empty">Nenhuma foto cadastrada.</div>'}</div><h3>Vídeos</h3><div class="media-grid video-grid">${videos.length?videos.map(mediaCard).join(''):'<div class="empty">Nenhum vídeo cadastrado.</div>'}</div><h3>Arquivos</h3><div class="media-list">${files.length?files.map(mediaCard).join(''):'<div class="empty">Nenhum arquivo cadastrado.</div>'}</div></section>`}
+
+function copaSelectionWindow(type){
+ const cfg=(state.selectionConfigs||[]).find(x=>x.selection_type===type);if(!cfg)return {cfg,open:false,label:'Período ainda não configurado.'};
+ const now=Date.now(),a=new Date(cfg.opens_at).getTime(),b=new Date(cfg.closes_at).getTime();
+ if(!cfg.active)return {cfg,open:false,label:'Votação desativada pelo administrador.'};
+ if(now<a)return {cfg,open:false,label:`Abre em ${fmtDate(cfg.opens_at)}.`};if(now>b)return {cfg,open:false,label:`Encerrada em ${fmtDate(cfg.closes_at)}.`};return {cfg,open:true,label:`Aberta até ${fmtDate(cfg.closes_at)}.`};
+}
+function copaSelectionCandidates(type){return state.players.filter(p=>{const c=String(p.category||'').trim().toLowerCase();return type==='diamante'?c==='diamante':c==='ouro'||c==='prata'}).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));}
+function copaIsGoalkeeper(player){
+ const pos=String(player?.position||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+ return /(^|[^a-z])(goleiro|goleira|goalkeeper)([^a-z]|$)/.test(pos)||/^(gol|gk|gr)$/.test(pos);
+}
+function copaSelectionView(){
+ const device=voteDeviceId();
+ const panels=[['ouro_prata','Seleção Ouro + Prata'],['diamante','Seleção Diamante']].map(([type,label])=>{
+  const win=copaSelectionWindow(type),players=copaSelectionCandidates(type),ballots=(state.selectionBallots||[]).filter(x=>x.selection_type===type),already=ballots.some(x=>x.device_id===device),counts={};
+  ballots.forEach(b=>(Array.isArray(b.player_ids)?b.player_ids:[]).forEach(id=>{const key=String(id);counts[key]=(counts[key]||0)+1;}));
+  const rows=players.map(p=>`<label class="copa-player"><input type="checkbox" name="copa-${type}" value="${esc(p.id)}" data-copa-goalkeeper="${copaIsGoalkeeper(p)?'1':'0'}" ${!win.open||already?'disabled':''}><span><b>${esc(p.full_name||p.name||'—')}</b><small>${esc(p.nickname||'')} · ${esc(p.position||'Posição não informada')} · ${esc(cat(p.category))} · ${esc(teamName(p.team_id))}</small></span><em>${counts[p.id]||0} voto(s)</em></label>`).join('');
+  return `<article class="panel copa-card"><div class="panelhead"><div><h2>${label}</h2><p class="muted">${win.label}</p></div>${isAdmin()?`<button class="secondary" data-copa-config="${type}">⚙️ Período</button>`:''}</div><p class="muted">${players.length} atletas elegíveis · ${ballots.length} votos registrados</p>${already?'<div class="notice">Este dispositivo já votou nesta seleção.</div>':win.open?`<p>Marque exatamente 11 atletas, sendo <b>obrigatoriamente 1 goleiro</b>:</p><div class="copa-list">${rows||'<div class="empty">Nenhum atleta elegível.</div>'}</div><div class="copa-actions"><b data-copa-count="${type}">0 de 11 selecionados · 0/1 goleiro</b><button class="primary" data-copa-submit="${type}" disabled>Confirmar seleção</button></div>`:'<div class="notice">Votação indisponível no momento.</div>'}${isAdmin()?`<details><summary>Apuração — administrador</summary><ol>${Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,11).map(([id,n])=>`<li>${esc(playerName(id))}: ${n}</li>`).join('')||'<li>Sem votos.</li>'}</ol></details>`:''}</article>`;
+ }).join('');
+ return `<section class="panel"><div class="panelhead"><div><span class="eyebrow">VOTAÇÃO PÚBLICA</span><h2>🏅 Seleção da Copa</h2><p class="muted">Escolha 11 atletas em cada seleção. Os votos são independentes.</p></div>${isAdmin()?'<button class="danger" data-copa-reset>🗑️ Zerar Votação</button>':''}</div><div class="copa-grid">${panels}</div><p class="muted">O controle usa identificador persistente do navegador e validação no banco. Limpar os dados do navegador ou usar outro navegador/dispositivo pode gerar novo identificador.</p></section>`;
+}
+function openCopaConfig(type){if(!isAdmin())return toast('Somente o administrador pode configurar.','error');const c=(state.selectionConfigs||[]).find(x=>x.selection_type===type),a=c?.opens_at||new Date().toISOString(),b=c?.closes_at||new Date(Date.now()+7*86400000).toISOString();document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="copaConfigModal"><div class="modalbox config-modal"><button class="close" data-close>×</button><h2>Configurar ${type==='diamante'?'Seleção Diamante':'Seleção Ouro + Prata'}</h2><label>Abertura<input id="copaStart" type="datetime-local" value="${localDateTimeInputValue(a)}"></label><label>Encerramento<input id="copaEnd" type="datetime-local" value="${localDateTimeInputValue(b)}"></label><label><input id="copaActive" type="checkbox" ${c?.active===false?'':'checked'}> Ativa</label><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-copa-save="${type}">Salvar período</button></div></div></div>`);}
+async function saveCopaConfig(type){if(!isAdmin())return toast('Somente o administrador pode salvar o período.','error');const a=document.querySelector('#copaStart')?.value,b=document.querySelector('#copaEnd')?.value;if(!a||!b)return toast('Informe as duas datas.','error');const start=new Date(a),end=new Date(b);if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start)return toast('Verifique as datas: o encerramento deve ser posterior à abertura.','error');try{const {data,error}=await supabase.from('copa_selection_configs').upsert({competition_id:state.competition.id,selection_type:type,opens_at:start.toISOString(),closes_at:end.toISOString(),active:!!document.querySelector('#copaActive')?.checked,updated_at:new Date().toISOString()},{onConflict:'competition_id,selection_type'}).select().single();if(error)return toast('Não foi possível salvar o período: '+error.message,'error');if(!data)return toast('O banco não confirmou o salvamento. Verifique as permissões da tabela copa_selection_configs.','error');state.selectionConfigs=[...(state.selectionConfigs||[]).filter(x=>x.selection_type!==type),data];document.querySelector('#copaConfigModal')?.remove();render();toast('Período salvo com sucesso.','ok');}catch(err){toast('Erro ao salvar o período: '+(err?.message||err),'error');console.error('V108 saveCopaConfig',err);}}
+async function resetCopaSelectionVotes(){
+ if(!isAdmin())return toast('Somente o administrador pode zerar a votação.','error');
+ if(!state.competition?.id)return toast('Selecione um campeonato.','error');
+ if(!window.confirm('ATENÇÃO! Confirma zerar os votos das duas seleções (Ouro + Prata e Diamante) deste campeonato? Esta ação não pode ser desfeita.'))return;
+ const {data,error}=await supabase.rpc('reset_copa_selection_votes',{p_competition_id:state.competition.id});
+ if(error)return toast('Não foi possível zerar. Verifique se o SQL V110 foi executado no Supabase: '+error.message,'error');
+ if(!data?.ok)return toast(data?.message||'A votação não foi zerada.','error');
+ state.selectionBallots=[];
+ render();
+ toast('Votação da Seleção da Copa zerada com sucesso.','ok');
+}
+
+async function submitCopaSelection(type){const ids=[...document.querySelectorAll(`input[name="copa-${type}"]:checked`)].map(x=>x.value);if(ids.length!==11)return toast(`Selecione exatamente 11 atletas (selecionados: ${ids.length}).`,'error');const selectedPlayers=copaSelectionCandidates(type).filter(p=>ids.includes(String(p.id)));const goalkeepers=selectedPlayers.filter(copaIsGoalkeeper);if(goalkeepers.length!==1)return toast(`A seleção deve conter exatamente 1 goleiro. Atualmente: ${goalkeepers.length}.`,'error');const win=copaSelectionWindow(type);if(!win.open)return toast('Votação não está aberta.','error');const allowed=new Set(copaSelectionCandidates(type).map(p=>String(p.id)));if(new Set(ids).size!==11||ids.some(id=>!allowed.has(String(id))))return toast('Seleção inválida.','error');const {data,error}=await supabase.rpc('register_copa_selection_ballot',{p_competition_id:state.competition.id,p_selection_type:type,p_player_ids:ids,p_device_id:voteDeviceId()});if(error)return toast('Falha ao registrar. Execute o SQL V107: '+error.message,'error');if(!data?.ok)return toast(data?.message||'Voto não registrado.','error');const r=await supabase.from('copa_selection_ballots').select('selection_type,player_ids,device_id,created_at').eq('competition_id',state.competition.id);if(!r.error)state.selectionBallots=r.data||[];render();toast('Seleção de 11 atletas registrada!','ok');}
+function ensureCopaStyles(){if(document.getElementById('copaV114Styles'))return;const x=document.createElement('style');x.id='copaV107Styles';x.textContent='.copa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px}.copa-list{max-height:560px;overflow:auto;display:grid;gap:7px}.copa-player{display:flex;align-items:center;gap:9px;border:1px solid var(--border,#ddd);border-radius:9px;padding:9px}.copa-player input{width:18px;height:18px}.copa-player span{flex:1;min-width:0;display:grid}.copa-player small{color:var(--muted,#666)}.copa-player em{font-size:12px;white-space:nowrap}.copa-actions{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}';document.head.appendChild(x);}
+
+function mediaView(){const approved=state.media.filter(x=>!x.status||String(x.status).toLowerCase()==='aprovado'||String(x.status).toLowerCase()==='approved');const pending=state.media.filter(x=>['pendente','pending'].includes(String(x.status||'').toLowerCase()));const photos=approved.filter(x=>x.category==='foto'),videos=approved.filter(x=>x.category==='video'),files=approved.filter(x=>!['foto','video'].includes(x.category));return `<section class="panel"><div class="panelhead"><div><h2>Fotos / Arquivos / Vídeos</h2><p class="muted">Envie fotos, vídeos, arquivos ou documentos para análise. O material só será publicado após aprovação.</p></div>${canOperate()?'<button class="primary" data-media-new>+ Adicionar material oficial</button>':''}</div><div class="panel media-public-submit"><h3>📤 Enviar material para aprovação</h3><p class="muted">O público pode encaminhar fotos, vídeos, arquivos e documentos relacionados ao campeonato.</p><label>Seu nome (opcional)<input id="publicMediaName" maxlength="100" placeholder="Nome de quem está enviando"></label><label>Título do material<input id="publicMediaTitle" maxlength="160" placeholder="Título / descrição curta"></label><label>Tipo de material<select id="publicMediaCategory"><option value="foto">Foto</option><option value="video">Vídeo</option><option value="arquivo">Arquivo</option><option value="documento">Documento</option></select></label><label>Selecionar arquivo<input id="publicMediaFile" type="file" multiple accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.odt,.ods" required></label><label>Descrição (opcional)<input id="publicMediaDesc" maxlength="500" placeholder="Informações adicionais"></label><button class="primary" data-public-media-submit>📨 Enviar para aprovação</button><small class="muted">O envio não publica o material automaticamente.</small></div>${canOperate()?`<div class="panel"><h3>⏳ Aguardando aprovação (${pending.length})</h3>${pending.length?pending.map(x=>`<div class="media-approval-row"><div><b>${esc(x.title||'Material enviado')}</b><div>${esc(x.uploader_name||'Público')} · ${esc(x.category||'arquivo')}</div><a href="${esc(x.file_url)}" target="_blank" rel="noopener">Visualizar arquivo</a></div><div class="media-approval-actions"><button class="smallbtn primary" data-media-approve="${x.id}">✅ Aprovar e publicar</button><button class="smallbtn danger" data-media-reject="${x.id}">✖ Recusar</button></div></div>`).join(''):'<div class="empty">Nenhum material pendente.</div>'}</div>`:''}<h3>Fotos aprovadas</h3><div class="media-grid">${photos.length?photos.map(mediaCard).join(''):'<div class="empty">Nenhuma foto cadastrada.</div>'}</div><h3>Vídeos aprovados</h3><div class="media-grid video-grid">${videos.length?videos.map(mediaCard).join(''):'<div class="empty">Nenhum vídeo cadastrado.</div>'}</div><h3>Arquivos e documentos aprovados</h3><div class="media-list">${files.length?files.map(mediaCard).join(''):'<div class="empty">Nenhum arquivo cadastrado.</div>'}</div></section>`}
 function mediaCard(x){const isImg=x.mime_type?.startsWith('image/'),isVideo=x.mime_type?.startsWith('video/');return `<div class="media-card">${isImg?`<img class="media-thumb" src="${esc(x.file_url)}" alt="${esc(x.title)}" loading="lazy">`:isVideo?`<video src="${esc(x.file_url)}" controls preload="metadata"></video>`:'📄'}<b>${esc(x.title)}</b>${x.description?`<small>${esc(x.description)}</small>`:''}<a class="smallbtn" href="${esc(x.file_url)}" target="_blank">Abrir</a>${canOperate()?`<button class="smallbtn" data-media-delete="${x.id}">Excluir</button>`:''}</div>`}
 function reportBrandHeader(){return `<div class="report-brand"><img src="${logoCopaNacoes}" alt="Copa das Nações"><div><div class="report-brand-kicker">CAMPEONATO</div><h2>${esc(state.competition?.name||'Copa das Nações')}</h2><p>${esc(state.competition?.season||'')} • Ouro / Prata / Diamante</p></div></div>`}
 function athleteReportFilters(){return ''}
 function athleteReportRow(p){const birth=p.birth_date||'';return `<tr data-athlete-report-row><td data-sort="${esc(String(p.registration_number??''))}"><b>${esc(p.registration_number??'—')}</b></td><td data-sort="${esc(p.full_name||p.name||'')}"><b>${esc(p.full_name||p.name||'—')}</b></td><td data-sort="${esc(p.nickname||'')}">${esc(p.nickname||'—')}</td><td data-sort="${esc(p.position||'')}">${esc(p.position||'—')}</td><td data-sort="${esc(birth)}">${birth?new Date(birth+'T00:00:00').toLocaleDateString('pt-BR'):'—'}</td><td data-sort="${esc(cat(p.category))}">${esc(cat(p.category))}</td><td data-sort="${esc(String(p.shirt_number??''))}"><b>${esc(p.shirt_number??'—')}</b></td><td data-sort="${esc(teamName(p.team_id)||'')}">${flag(teamName(p.team_id))} ${esc(teamName(p.team_id)||'—')}</td></tr>`}
 function athleteReportTable(players, caption=''){const cols=['Nº','Nome Completo','Apelido','Posição','Data Nascimento','Categoria','Camisa','Time'];const rows=players.map(athleteReportRow).join('');return `<div class="report-table-block" data-athlete-report-block>${caption?`<h3 class="report-team-title">${caption}</h3>`:''}<div class="tablewrap"><table class="report-athlete-table"><thead><tr>${cols.map((c,i)=>`<th class="report-sortable" data-sort-col="${i}" title="Clique para classificar">${c}<span class="report-sort-indicator"></span></th>`).join('')}</tr></thead><tbody>${rows||'<tr class="report-no-match"><td colspan="8" class="muted">Nenhum atleta encontrado.</td></tr>'}</tbody></table></div></div>`}
+function athleteReportByTeamContinuous(){const cols=['Nº','Nome Completo','Apelido','Posição','Data Nascimento','Categoria','Camisa','Time'];const orderedPlayers=state.teams.flatMap(t=>state.players.filter(p=>String(p.team_id)===String(t.id)).slice().sort((a,b)=>Number(a.registration_number||0)-Number(b.registration_number||0)));const rows=orderedPlayers.map(athleteReportRow).join('');return `<div class="report-table-block report-athletes-by-team-continuous" data-athlete-report-block><div class="tablewrap"><table class="report-athlete-table report-athletes-by-team-table"><thead><tr>${cols.map((c,i)=>`<th class="report-sortable" data-sort-col="${i}" title="Clique para classificar">${c}<span class="report-sort-indicator"></span></th>`).join('')}</tr></thead><tbody>${rows||'<tr class="report-no-match"><td colspan="8" class="muted">Nenhum atleta cadastrado.</td></tr>'}</tbody></table></div></div>`}
 /* V22.5.1 - Corrige duplicação Ouro/Prata/Diamante no cabeçalho dos relatórios */
-function reportsView(){const buttons=['jogos','sumula','atletas','atletas_equipe','artilheiros','votacao_campeonato','votacao_final','equipes','cartoes','classificacao','grupos'];const rawCname=state.competition?.name||'Campeonato';const cname=rawCname.replace(/\s*Ouro\s*\/\s*Prata\s*\/\s*Diamante\b/gi,'').replace(/\s{2,}/g,' ').trim();const year=state.competition?.season||'';const championshipHeader=`<div class="report-championship-header"><div class="report-championship-title">${esc(cname)} Ouro/Prata/Diamante ${esc(year)}</div></div>`;return `<section class="reports-page">${championshipHeader}<div class="report-tabs">${buttons.map(x=>`<button class="${state.reportType===x?'active':''}" data-report="${x}">${({jogos:'Jogos',sumula:'Súmula do jogo',atletas:'Atletas',atletas_equipe:'Atletas por equipe',artilheiros:'Artilheiros',votacao_campeonato:'Votação — Melhor atleta do campeonato',votacao_final:'Votação — Melhor atleta da final',equipes:'Equipes',cartoes:'Cartões',classificacao:'Classificação',grupos:'Classificação por grupos'})[x]}</button>`).join('')}</div>${state.reportType?reportContent(state.reportType):''}</section>`}
+function reportsView(){if(!state.reportType||state.reportType==='votos_campeonato')state.reportType='jogos';const buttons=['jogos','sumula','atletas','atletas_equipe','equipes','cartoes','artilheiros','votos_partidas','votacao_final','selecao_copa','votos_atletas','classificacao','grupos'];const rawCname=state.competition?.name||'Campeonato';const cname=rawCname.replace(/\s*Ouro\s*\/\s*Prata\s*\/\s*Diamante\b/gi,'').replace(/\s{2,}/g,' ').trim();const year=state.competition?.season||'';const championshipHeader=`<div class="report-championship-header"><div class="report-championship-title">${esc(cname)} Ouro/Prata/Diamante ${esc(year)}</div></div>`;return `<section class="reports-page">${championshipHeader}<div class="report-tabs">${buttons.map(x=>`<button class="${state.reportType===x?'active':''}" data-report="${x}">${({jogos:'Jogos',sumula:'Súmula do Jogo',atletas:'Atletas',atletas_equipe:'Atletas por equipe',equipes:'Equipes',cartoes:'Cartões',artilheiros:'Artilheiros',votos_partidas:'Votação por partida',votacao_final:'Votação melhor atleta final',selecao_copa:'Seleção da Copa',votos_atletas:'Banco de votos',classificacao:'Classificação',grupos:'Classificação por grupo'})[x]}</button>`).join('')}</div>${state.reportType?reportContent(state.reportType):''}</section>`}
 async function loadReportMatch(id){if(!id){state.reportMatchId=null;state.selectedMatch=null;state.events=[];state.lineups=[];render();return}const mr=await supabase.from('matches').select('*').eq('id',id).maybeSingle();if(mr.error||!mr.data){toast(mr.error?.message||'Partida não encontrada.','error');return}state.reportMatchId=id;state.selectedMatch=mr.data;const [ev,lu]=await Promise.all([supabase.from('match_events').select('*').eq('match_id',id).order('created_at',{ascending:true}),supabase.from('match_lineups').select('*').eq('match_id',id)]);state.events=ev.data||[];state.lineups=lu.data||[];render()}
-function cartoesReport(){const map={};state.allEvents.filter(e=>['cartao_amarelo','cartao_vermelho'].includes(e.type)&&e.player_id).forEach(e=>{const k=e.player_id+'|'+e.type;map[k]=(map[k]||0)+1});const rows=Object.entries(map).map(([k,n])=>{const [id,t]=k.split('|');const tid=state.players.find(p=>p.id===id)?.team_id;const atleta=playerName(id);const equipe=teamName(tid);const tipo=t==='cartao_amarelo'?'Amarelo':'Vermelho';return `<tr data-cartao-row class="${t==='cartao_amarelo'?'cartao-row-amarelo':'cartao-row-vermelho'}"><td data-sort="${esc(atleta)}">${esc(atleta)}</td><td data-sort="${esc(equipe)}">${flag(equipe)} ${esc(equipe)}</td><td data-sort="${tipo}">${tipo}</td><td data-sort="${n}">${n}</td></tr>`}).join('');return `<div class="cartoes-report-block"><div class="tablewrap"><table class="report-compact-table cartoes-report-table"><thead><tr>${['Atleta','Equipe','Tipo','Quantidade'].map((c,i)=>`<th class="cartoes-sortable" data-cartoes-sort="${i}" title="Clique para classificar">${c}<span class="cartoes-sort-indicator"></span></th>`).join('')}</tr></thead><tbody>${rows||'<tr><td colspan="4" class="muted">Nenhum cartão registrado.</td></tr>'}</tbody></table></div></div>`}
+function cartoesReport(){
+ const matchesById=new Map(state.matches.map(m=>[String(m.id),m]));
+ const map={};
+ state.allEvents.filter(e=>['cartao_amarelo','cartao_vermelho'].includes(String(e.type||'').toLowerCase())&&e.player_id).forEach(e=>{
+  const type=String(e.type).toLowerCase(),key=String(e.player_id)+'|'+type;
+  if(!map[key])map[key]={total:0,reset:0};
+  map[key].total++;
+  const match=matchesById.get(String(e.match_id));
+  const phase=String(match?.phase_type||'classificatoria').toLowerCase();
+  // Amarelos: acumulados até as quartas, zerados para a semifinal.
+  // Vermelhos: acumulados somente antes das quartas; vermelho nas quartas permanece válido.
+  const resetForYellow=type==='cartao_amarelo'&&['classificatoria','quartas'].includes(phase);
+  const resetForRed=type==='cartao_vermelho'&&phase==='classificatoria';
+  if(resetForYellow||resetForRed)map[key].reset++;
+ });
+ const rows=Object.entries(map).map(([k,counts])=>{
+  const [id,t]=k.split('|'),tid=state.players.find(p=>String(p.id)===id)?.team_id;
+  const atleta=playerName(id),equipe=teamName(tid),tipo=t==='cartao_amarelo'?'Amarelo':'Vermelho';
+  const saldo=Math.max(0,counts.total-counts.reset),ajuste=counts.reset?`-${counts.reset}`:'0';
+  return `<tr data-cartao-row class="${t==='cartao_amarelo'?'cartao-row-amarelo':'cartao-row-vermelho'}"><td data-sort="${esc(atleta)}">${esc(atleta)}</td><td data-sort="${esc(equipe)}">${flag(equipe)} ${esc(equipe)}</td><td data-sort="${tipo}">${tipo}</td><td data-sort="${counts.total}">${counts.total}</td><td data-sort="${-counts.reset}">${ajuste}</td><td data-sort="${saldo}"><b>${saldo}</b></td></tr>`;
+ }).join('');
+ const headers=['Atleta','Equipe','Tipo','Quantidade','Zerados','Total atual'];
+ return `<div class="cartoes-report-block"><div class="tablewrap"><table class="report-compact-table cartoes-report-table"><thead><tr>${headers.map((c,i)=>`<th class="cartoes-sortable" data-cartoes-sort="${i}" title="Clique para classificar">${c}<span class="cartoes-sort-indicator"></span></th>`).join('')}</tr></thead><tbody>${rows||'<tr><td colspan="6" class="muted">Nenhum cartão registrado.</td></tr>'}</tbody></table></div><p class="muted" style="margin-top:8px;font-size:12px">Amarelos: cartões da fase classificatória e das quartas são zerados para a semifinal. Vermelhos: cartões da fase classificatória são zerados; vermelho recebido nas quartas continua válido.</p></div>`;
+}
 
 function teamTournamentStats(){
   const map=new Map(state.teams.map(t=>[t.id,{team:t,gp:0,gc:0,games:0,phaseGoals:{}}]));
@@ -537,10 +1033,94 @@ function scorersAllPhases(){
   state.allEvents.filter(e=>e.type==='gol'&&e.player_id).forEach(e=>map[e.player_id]=(map[e.player_id]||0)+1);
   return map;
 }
-function reportContent(type){let title=({jogos:'Relatório de jogos',sumula:'Súmula do jogo',atletas:'Relatório de atletas',atletas_equipe:'Relação de atletas por equipes',artilheiros:'Artilharia',votacao_campeonato:'Votação — Melhor atleta do campeonato',votacao_final:'Votação — Melhor atleta da final',equipes:'Relatório de equipes',cartoes:'Cartões',classificacao:'Classificação geral',grupos:'Classificação por grupos'})[type];let body='';if(type==='sumula'){body=`<div class="sumula-selector no-print"><label>Selecione a partida<select id="reportMatchSelect"><option value="">Selecione...</option>${state.matches.map(x=>`<option value="${x.id}" ${x.id===state.reportMatchId?'selected':''}>${esc(teamName(x.home_team_id))} × ${esc(teamName(x.away_team_id))} • ${fmtDate(x.scheduled_at)}</option>`).join('')}</select></label></div>${sumulaReport(state.reportMatchId?state.selectedMatch:null)}`}if(type==='jogos')body=matchesTable(false);if(type==='atletas'||type==='atletas_equipe'){const players=state.players.slice();body=`${type==='atletas_equipe'?state.teams.map(t=>athleteReportTable(players.filter(p=>p.team_id===t.id),`${flag(t.name)} ${esc(t.name)}`)).join(''):athleteReportTable(players)}`}if(type==='equipes'){const stats=teamTournamentStats().slice().sort((a,b)=>a.gc-b.gc||b.gp-a.gp||a.team.name.localeCompare(b.team.name));body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Equipe</th><th>Grupo</th><th>J</th><th>GP</th><th>GC</th><th>Média GC</th><th>SG</th></tr></thead><tbody>${stats.map((r,i)=>`<tr><td>${i+1}</td><td>${flag(r.team.name)} ${esc(r.team.name)}</td><td>${esc(state.groups.find(g=>g.id===r.team.group_id)?.name||'—')}</td><td>${r.games}</td><td><b>${r.gp}</b></td><td><b>${r.gc}</b></td><td><b>${r.games?((r.gc/r.games).toFixed(2)).replace('.',','):'0,00'}</b></td><td>${r.gp-r.gc}</td></tr>`).join('')}</tbody></table></div>`;}if(type==='artilheiros'){const map=scorersAllPhases();body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Atleta</th><th>Equipe</th><th>Gols</th></tr></thead><tbody>${Object.entries(map).sort((a,b)=>b[1]-a[1]||playerName(a[0]).localeCompare(playerName(b[0]))).map(([id,n],i)=>`<tr><td>${i+1}</td><td>${esc(playerName(id))}</td><td>${flag(teamName(state.players.find(p=>p.id===id)?.team_id))} ${esc(teamName(state.players.find(p=>p.id===id)?.team_id))}</td><td><b>${n}</b></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Nenhum gol registrado.</td></tr>'}</tbody></table></div>`}
+function votesByAthleteReport(){
+  const matchVotes=state.matchPublicVotes||[];
+  const matchCounts=new Map(),grouped=new Map(),leaders=new Map(),computedCounts=new Map();
+  matchVotes.forEach(v=>{
+    const id=String(v.player_id||'');if(!id)return;
+    matchCounts.set(id,(matchCounts.get(id)||0)+1);
+    const key=[v.match_id,v.team_id,id].map(String).join('|');
+    grouped.set(key,(grouped.get(key)||0)+1);
+  });
+  // Voto computado: o atleta mais votado de cada equipe em cada partida recebe 1;
+  // em caso de empate na liderança, cada atleta empatado recebe 1.
+  for(const [key,count] of grouped){
+    const parts=key.split('|'),teamMatch=parts.slice(0,2).join('|');
+    leaders.set(teamMatch,Math.max(leaders.get(teamMatch)||0,count));
+  }
+  for(const [key,count] of grouped){
+    const parts=key.split('|'),playerId=parts[2],teamMatch=parts.slice(0,2).join('|');
+    if(count===leaders.get(teamMatch))computedCounts.set(playerId,(computedCounts.get(playerId)||0)+1);
+  }
+  const finalCounts={};(state.publicVotes||[]).filter(v=>v.vote_type==='final').forEach(v=>finalCounts[String(v.player_id)]=(finalCounts[String(v.player_id)]||0)+(Number(v.total)||0));
+  const rows=state.players.map(p=>{const id=String(p.id),partida=matchCounts.get(id)||0,computados=computedCounts.get(id)||0,final=finalCounts[id]||0;return {p,partida,computados,final,total:partida+final}}).sort((a,b)=>b.total-a.total||String(a.p.full_name||a.p.name||'').localeCompare(String(b.p.full_name||b.p.name||''),'pt-BR'));
+  const total=rows.reduce((sum,r)=>sum+r.total,0),voted=rows.filter(r=>r.total>0).length,computedTotal=rows.reduce((sum,r)=>sum+r.computados,0);
+  return `<div class="report-voting-summary"><span>Total de votos registrados: <b>${total.toLocaleString('pt-BR')}</b></span><span>Votos computados: <b>${computedTotal.toLocaleString('pt-BR')}</b></span><span>Atletas que receberam votos: <b>${voted}</b></span><span>Atletas cadastrados: <b>${rows.length}</b></span></div><div class="tablewrap"><table class="report-compact-table report-voting-table"><colgroup><col style="width:4%"><col style="width:22%"><col style="width:13%"><col style="width:18%"><col style="width:13%"><col style="width:10%"><col style="width:10%"><col style="width:10%"></colgroup><thead><tr><th>#</th><th><button type="button" class="vote-sort-trigger" data-vote-sort="1">Atleta ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="2">Apelido ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="3">Equipe ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="4">Votos por partida ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="5">Votos computados ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="6">Votos da final ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="7">Total ↕</button></th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.p.full_name||r.p.name||'—')}</td><td>${esc(r.p.nickname||'—')}</td><td>${flag(teamName(r.p.team_id))} ${esc(teamName(r.p.team_id))}</td><td>${r.partida}</td><td><b>${r.computados}</b></td><td>${r.final}</td><td><b>${r.total}</b></td></tr>`).join('')||'<tr><td colspan="8" class="muted">Nenhum atleta cadastrado.</td></tr>'}</tbody></table></div><p class="muted">Votos por partida mostra a quantidade de votos públicos recebidos. Votos computados considera 1 voto para o atleta mais votado de cada equipe em cada partida; em caso de empate, cada atleta empatado recebe 1. Votos da final mantém a contagem da votação final. O Total permanece como a soma dos votos públicos por partida e da final, sem somar novamente os votos computados. Atletas sem votos aparecem com zero.</p>`;
+}
+function votesByMatchReport(){
+  const votes=state.matchPublicVotes||[],grouped=new Map(),leaders=new Map();
+  votes.forEach(v=>{const key=[v.match_id,v.team_id,v.player_id].map(String).join('|');if(!grouped.has(key))grouped.set(key,{match:state.matches.find(m=>String(m.id)===String(v.match_id)),matchId:String(v.match_id),teamId:v.team_id,playerId:v.player_id,total:0});grouped.get(key).total++});
+  for(const r of grouped.values()){const key=[r.matchId,String(r.teamId)].join('|');leaders.set(key,Math.max(leaders.get(key)||0,r.total));}
+  const rows=[...grouped.values()].map(r=>({...r,computed:r.total>0&&r.total===leaders.get([r.matchId,String(r.teamId)].join('|'))?1:0})).sort((a,b)=>new Date(b.match?.scheduled_at||0)-new Date(a.match?.scheduled_at||0)||teamName(a.teamId).localeCompare(teamName(b.teamId),'pt-BR')||b.total-a.total||playerName(a.playerId).localeCompare(playerName(b.playerId),'pt-BR'));
+  const total=votes.length,computedTotal=rows.reduce((sum,r)=>sum+r.computed,0),votedPlayers=new Set(votes.map(v=>String(v.player_id))).size,matchesWithVotes=new Set(votes.map(v=>String(v.match_id))).size;
+  const body=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(teamName(r.match?.home_team_id))} × ${esc(teamName(r.match?.away_team_id))}</td><td>${fmtDate(r.match?.scheduled_at)}</td><td>${flag(teamName(r.teamId))} ${esc(teamName(r.teamId))}</td><td>${esc(state.players.find(p=>String(p.id)===String(r.playerId))?.nickname?`${state.players.find(p=>String(p.id)===String(r.playerId)).nickname} — `:'')}${esc(playerName(r.playerId))}</td><td><b>${r.total}</b></td><td><b>${r.computed}</b></td></tr>`).join('');
+  return `<div class="report-voting-summary"><span>Votos individuais registrados: <b>${total}</b></span><span>Votos computados (1 por equipe/partida): <b>${computedTotal}</b></span><span>Atletas votados: <b>${votedPlayers}</b></span><span>Partidas com votos: <b>${matchesWithVotes}</b></span></div><p class="muted">A apuração é separada por partida e equipe. O atleta com mais votos naquela equipe recebe 1 voto computado, mesmo que tenha recebido 5, 6 ou 7 votos do público. Em caso de empate na liderança, cada atleta empatado recebe 1.</p><div class="tablewrap"><table class="report-compact-table report-voting-table"><thead><tr><th>#</th><th>Partida</th><th>Data</th><th>Equipe</th><th>Atleta (apelido)</th><th>Votos do público</th><th>Votos computados</th></tr></thead><tbody>${body||'<tr><td colspan="7" class="muted">Ainda não há votos por partida registrados. Confira se o SQL V43/V46 foi executado no Supabase.</td></tr>'}</tbody></table></div>`;
+}
+
+function bindVoteBankColumnSorting(){
+  const table=document.querySelector('.report-voting-table');
+  if(!table||!table.querySelector('[data-vote-sort]'))return;
+  const normalize=value=>String(value||'').replace(/[↕↑↓]/g,'').trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  table.querySelectorAll('[data-vote-sort]').forEach(button=>{
+    button.style.cssText='border:0;background:transparent;color:inherit;font:inherit;font-weight:700;padding:4px 2px;cursor:pointer;text-align:inherit;white-space:normal';
+    button.title='Clique para ordenar esta coluna';
+    button.addEventListener('click',()=>{
+      const column=Number(button.dataset.voteSort);
+      const tbody=table.querySelector('tbody');
+      if(!tbody)return;
+      const previous=button.dataset.direction||'desc';
+      const direction=previous==='asc'?'desc':'asc';
+      table.querySelectorAll('[data-vote-sort]').forEach(other=>{
+        other.dataset.direction='';
+        other.textContent=other.textContent.replace(/[↑↓]/g,'↕');
+      });
+      button.dataset.direction=direction;
+      button.textContent=button.textContent.replace(/[↕↑↓]/g,'')+(direction==='asc'?' ↑':' ↓');
+      const rows=[...tbody.querySelectorAll('tr')].filter(row=>row.children.length>1);
+      rows.sort((a,b)=>{
+        const av=normalize(a.children[column]?.textContent);
+        const bv=normalize(b.children[column]?.textContent);
+        const an=Number(av.replace(/[^0-9,.-]/g,'').replace(',','.'));
+        const bn=Number(bv.replace(/[^0-9,.-]/g,'').replace(',','.'));
+        const numeric=av!==''&&bv!==''&&Number.isFinite(an)&&Number.isFinite(bn)&&/^[-+]?\d+(?:[.,]\d+)?$/.test(av.replace(/\s/g,''))&&/^[-+]?\d+(?:[.,]\d+)?$/.test(bv.replace(/\s/g,''));
+        const comparison=numeric?an-bn:av.localeCompare(bv,'pt-BR',{numeric:true,sensitivity:'base'});
+        return (direction==='asc'?1:-1)*comparison;
+      });
+      rows.forEach(row=>tbody.appendChild(row));
+      // Reindexa a primeira coluna após a ordenação.
+      rows.forEach((row,index)=>{if(row.children[0])row.children[0].textContent=String(index+1)});
+    });
+  });
+}
+
+function reportContent(type){let title=({jogos:'Relatório de jogos',sumula:'Súmula do Jogo',atletas:'Relatório de atletas',atletas_equipe:'Atletas por equipe',equipes:'Relatório de equipes',cartoes:'Cartões',artilheiros:'Artilheiros',votos_partidas:'Votação por partida',votos_atletas:'Banco de votos',votacao_final:'Votação melhor atleta final',selecao_copa:'Seleção da Copa',classificacao:'Classificação',grupos:'Classificação por grupo'})[type];let body='';if(type==='sumula'){body=`<div class="sumula-selector no-print"><label>Selecione a partida<select id="reportMatchSelect"><option value="">Selecione...</option>${state.matches.map(x=>`<option value="${x.id}" ${x.id===state.reportMatchId?'selected':''}>${esc(teamName(x.home_team_id))} × ${esc(teamName(x.away_team_id))} • ${fmtDate(x.scheduled_at)}</option>`).join('')}</select></label></div>${sumulaReport(state.reportMatchId?state.selectedMatch:null)}`}if(type==='jogos')body=matchesTable(false,null,'report');if(type==='atletas'||type==='atletas_equipe'){const players=state.players.slice();body=`${type==='atletas_equipe'?athleteReportByTeamContinuous():athleteReportTable(players)}`}if(type==='equipes'){const stats=teamTournamentStats().slice().sort((a,b)=>a.gc-b.gc||b.gp-a.gp||a.team.name.localeCompare(b.team.name));body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Equipe</th><th>Grupo</th><th>J</th><th>GP</th><th>GC</th><th>Média GC</th><th>SG</th></tr></thead><tbody>${stats.map((r,i)=>`<tr><td>${i+1}</td><td>${flag(r.team.name)} ${esc(r.team.name)}</td><td>${esc(state.groups.find(g=>g.id===r.team.group_id)?.name||'—')}</td><td>${r.games}</td><td><b>${r.gp}</b></td><td><b>${r.gc}</b></td><td><b>${r.games?((r.gc/r.games).toFixed(2)).replace('.',','):'0,00'}</b></td><td>${r.gp-r.gc}</td></tr>`).join('')}</tbody></table></div>`;}if(type==='artilheiros'){const map=scorersAllPhases();body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Atleta</th><th>Equipe</th><th>Gols</th></tr></thead><tbody>${Object.entries(map).sort((a,b)=>b[1]-a[1]||playerName(a[0]).localeCompare(playerName(b[0]))).map(([id,n],i)=>`<tr><td>${i+1}</td><td>${esc(playerName(id))}</td><td>${flag(teamName(state.players.find(p=>p.id===id)?.team_id))} ${esc(teamName(state.players.find(p=>p.id===id)?.team_id))}</td><td><b>${n}</b></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Nenhum gol registrado.</td></tr>'}</tbody></table></div>`}
+
+function copaSelectionReport(){
+  const ballots=state.selectionBallots||[];
+  const totals={ouro_prata:new Map(),diamante:new Map()};
+  ballots.forEach(ballot=>{const type=ballot.selection_type;if(!totals[type]||!Array.isArray(ballot.player_ids))return;ballot.player_ids.forEach(id=>{const key=String(id);totals[type].set(key,(totals[type].get(key)||0)+1);});});
+  const renderCategory=(type,label)=>{
+    const rows=[...(totals[type]||new Map()).entries()].map(([id,votes])=>{const player=state.players.find(p=>String(p.id)===id);return player?{player,votes}:null;}).filter(Boolean).sort((a,b)=>b.votes-a.votes||String(a.player.full_name||a.player.name||'').localeCompare(String(b.player.full_name||b.player.name||''),'pt-BR'));
+    const total=rows.reduce((sum,row)=>sum+row.votes,0);
+    return `<section class="copa-selection-report-category"><h3>${label}</h3><div class="report-voting-summary"><span>Atletas votados: <b>${rows.length}</b></span><span>Total de votos: <b>${total}</b></span></div><div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Nome</th><th>Apelido</th><th>Equipe</th><th>Posição</th><th>Quantidade de votos</th></tr></thead><tbody>${rows.map((row,index)=>`<tr><td>${index+1}</td><td>${esc(row.player.full_name||row.player.name||'—')}</td><td>${esc(row.player.nickname||'—')}</td><td>${flag(teamName(row.player.team_id))} ${esc(teamName(row.player.team_id))}</td><td>${esc(row.player.position||'—')}</td><td><b>${row.votes}</b></td></tr>`).join('')||'<tr><td colspan="6" class="muted">Nenhum voto registrado nesta categoria.</td></tr>'}</tbody></table></div></section>`;
+  };
+  return `<div class="report-voting-summary"><span>Votos Ouro + Prata: <b>${ballots.filter(x=>x.selection_type==='ouro_prata').length}</b></span><span>Votos Diamante: <b>${ballots.filter(x=>x.selection_type==='diamante').length}</b></span><span>Total de participações: <b>${ballots.length}</b></span></div>${renderCategory('ouro_prata','Seleção Ouro + Prata')}${renderCategory('diamante','Seleção Diamante')}<p class="muted">Cada voto confirmado corresponde a uma seleção de 11 atletas. A quantidade exibida para cada atleta representa o número de cédulas em que ele foi escolhido.</p>`;
+}
+
 function votingReport(type){const rows=(state.publicVotes||[]).filter(v=>v.vote_type===type).map(v=>{const p=state.players.find(x=>String(x.id)===String(v.player_id));return {p,votes:Number(v.total||0)}}).filter(x=>x.p).sort((a,b)=>b.votes-a.votes||playerName(a.p.id).localeCompare(playerName(b.p.id)));const total=rows.reduce((a,x)=>a+x.votes,0);return `<div class="report-voting-summary"><span>Total de votos: <b>${total}</b></span><span>Participantes votados: <b>${rows.length}</b></span></div><div class="tablewrap"><table class="report-compact-table report-voting-table"><thead><tr><th>#</th><th>Atleta</th><th>Equipe</th><th>Categoria</th><th>Votos</th><th>%</th></tr></thead><tbody>${rows.map((x,i)=>{const pct=total?((x.votes*100)/total).toFixed(1).replace('.',','):'0,0';return `<tr><td>${i+1}</td><td>${esc(playerName(x.p.id))}</td><td>${flag(teamName(x.p.team_id))} ${esc(teamName(x.p.team_id))}</td><td>${esc(cat(x.p.category)||'')}</td><td><b>${x.votes}</b></td><td>${pct}%</td></tr>`}).join('')||'<tr><td colspan="6" class="muted">Nenhum voto registrado.</td></tr>'}</tbody></table></div>`}
-if(type==='votacao_campeonato')body=votingReport('campeonato');if(type==='votacao_final')body=votingReport('final');if(type==='cartoes')body=cartoesReport();if(type==='classificacao')body=standingsTable(calcStandings());if(type==='grupos'){const activeTeamIds=new Set(state.matches.flatMap(m=>[m.home_team_id,m.away_team_id].filter(Boolean)));const activeGroups=state.groups.slice().sort((a,b)=>a.position-b.position).filter(g=>state.teams.some(t=>t.group_id===g.id&&activeTeamIds.has(t.id)));body=activeGroups.map(g=>{const teamIds=state.teams.filter(t=>t.group_id===g.id&&activeTeamIds.has(t.id)).map(t=>t.id);return `<h3>${esc(g.name)}</h3>${standingsTable(calcStandings(teamIds))}`}).join('')||'<div class="empty">Nenhum grupo com jogos cadastrados.</div>';}const printBtn='<button class="primary no-print" data-report-print>🖨️ Imprimir</button>';return `<div class="report-preview"><div class="report-title-row"><h2>${title}</h2>${printBtn}</div>${body}</div>`}
-function sumulaReport(m){if(!m)return '<div class="empty">Selecione uma partida para gerar a súmula.</div>';const h=teamName(m.home_team_id),a=teamName(m.away_team_id);const ref=(id)=>state.referees.find(r=>r.id===id)?.name||'—';const status=matchStatusLabel(m.status);const typeLabel=e=>({gol:'⚽ Gol',gol_contra:'🥅 Gol Contra',cartao_amarelo:'🟨 Cartão Amarelo',cartao_vermelho:'🟥 Cartão Vermelho',substituicao:'🔄 Substituição',incidente:'Incidente'})[e.type]||e.type;const eventRows=state.events.slice().sort((x,y)=>{const hx=x.half==='2T'?2:1,hy=y.half==='2T'?2:1;return hx-hy||(((x.minute||0)*60+(x.second||0))-((y.minute||0)*60+(y.second||0)))}).map(e=>{const team=teamName(e.team_id);const player=e.player_id?playerName(e.player_id):'';let detail=e.description||player||'—';if(e.type==='substituicao'&&e.related_player_id)detail=`Sai: ${playerName(e.player_id)||'—'} • Entra: ${playerName(e.related_player_id)||'—'}`;const halfLabel=e.half==='2T'?'2º T':'1º T';return `<tr><td><b>${halfLabel} • ${String(e.minute||0).padStart(2,'0')}:${String(e.second||0).padStart(2,'0')}</b></td><td>${typeLabel(e)}</td><td>${esc(team)}</td><td>${esc(detail)}</td></tr>`}).join('');const lineupRows=(teamId)=>state.players.filter(p=>p.team_id===teamId).sort((x,y)=>(Number(x.shirt_number)||999)-(Number(y.shirt_number)||999)).map(p=>`<tr><td><b>${p.shirt_number||'—'}</b></td><td>${esc(p.full_name||p.name)}</td><td>${esc(p.nickname||'—')}</td><td>${esc(cat(p.category))}</td><td>${age(p.birth_date)}</td></tr>`).join('');return `<div class="report-preview sumula-print"><div class="sumula-match"><div><b>${flag(h)} ${esc(h)}</b><strong>${m.home_score||0} × ${m.away_score||0}</strong><b>${esc(a)} ${flag(a)}</b></div><p><b>Status:</b> ${status} &nbsp; <b>Data:</b> ${fmtDate(m.scheduled_at)} &nbsp; <b>Campo:</b> ${esc(m.field_name||'—')}</p></div><div class="sumula-officials"><b>Arbitragem:</b> Árbitro: ${esc(ref(m.referee_id))} • Assistente 1: ${esc(ref(m.assistant_1_id))} • Assistente 2: ${esc(ref(m.assistant_2_id))} • Mesário: ${esc(ref(m.fourth_official_id))}</div><div class="sumula-grid sumula-grid-stacked"><div><h3>${flag(h)} ${esc(h)}</h3><table><tr><th>Nº</th><th>NOME COMPLETO</th><th>APELIDO</th><th>CATEGORIA</th><th>IDADE</th></tr>${lineupRows(m.home_team_id)}</table></div><div><h3>${flag(a)} ${esc(a)}</h3><table><tr><th>Nº</th><th>NOME COMPLETO</th><th>APELIDO</th><th>CATEGORIA</th><th>IDADE</th></tr>${lineupRows(m.away_team_id)}</table></div></div><h3>Eventos da partida</h3><table><tr><th>Tempo</th><th>Evento</th><th>Equipe</th><th>Detalhes</th></tr>${eventRows||'<tr><td colspan="4">Nenhuma ocorrência registrada.</td></tr>'}</table></div>`}
+if(type==='votos_campeonato')return '';if(type==='votos_partidas')body=votesByMatchReport();if(type==='votacao_final')body=votingReport('final');if(type==='selecao_copa')body=copaSelectionReport();if(type==='votos_atletas')body=votesByAthleteReport();if(type==='cartoes')body=cartoesReport();if(type==='classificacao')body=standingsTable(calcStandings());if(type==='grupos'){const activeTeamIds=new Set(state.matches.flatMap(m=>[m.home_team_id,m.away_team_id].filter(Boolean)));const activeGroups=state.groups.slice().sort((a,b)=>a.position-b.position).filter(g=>state.teams.some(t=>t.group_id===g.id&&activeTeamIds.has(t.id)));body=activeGroups.map(g=>{const teamIds=state.teams.filter(t=>t.group_id===g.id&&activeTeamIds.has(t.id)).map(t=>t.id);return `<h3>${esc(g.name)}</h3>${standingsTable(calcStandings(teamIds))}`}).join('')||'<div class="empty">Nenhum grupo com jogos cadastrados.</div>';}const printBtn='<button class="primary no-print" data-report-print>🖨️ Imprimir / Salvar PDF</button>';return `<div class="report-preview"><div class="report-title-row"><h2>${title}</h2>${printBtn}</div>${body}</div>`}
+function ensureSuspendedReportStyle(){if(document.getElementById('report-suspended-style'))return;const st=document.createElement('style');st.id='report-suspended-style';st.textContent='.report-suspended-label{color:#b42318;font-weight:800;white-space:nowrap}';document.head.appendChild(st)}
+function sumulaReport(m){ensureSuspendedReportStyle();if(!m)return '<div class="empty">Selecione uma partida para gerar a súmula.</div>';const h=teamName(m.home_team_id),a=teamName(m.away_team_id);const ref=(id)=>state.referees.find(r=>r.id===id)?.name||'—';const status=matchStatusLabel(m.status);const typeLabel=e=>({gol:'⚽ Gol',gol_contra:'🥅 Gol Contra',cartao_amarelo:'🟨 Cartão Amarelo',cartao_vermelho:'🟥 Cartão Vermelho',substituicao:'🔄 Substituição',incidente:'Incidente'})[e.type]||e.type;const eventRows=state.events.slice().sort((x,y)=>{const hx=x.half==='2T'?2:1,hy=y.half==='2T'?2:1;return hx-hy||(((x.minute||0)*60+(x.second||0))-((y.minute||0)*60+(y.second||0)))}).map(e=>{const team=teamName(e.team_id);const player=e.player_id?playerName(e.player_id):'';let detail=e.description||player||'—';if(e.type==='substituicao'&&e.related_player_id)detail=`Sai: ${playerName(e.player_id)||'—'} • Entra: ${playerName(e.related_player_id)||'—'}`;const halfLabel=e.half==='2T'?'2º T':'1º T';return `<tr><td><b>${halfLabel} • ${String(e.minute||0).padStart(2,'0')}:${String(e.second||0).padStart(2,'0')}</b></td><td>${typeLabel(e)}</td><td>${esc(team)}</td><td>${esc(detail)}</td></tr>`}).join('');const lineupRows=(teamId)=>state.players.filter(p=>p.team_id===teamId).sort((x,y)=>(Number(x.shirt_number)||999)-(Number(y.shirt_number)||999)).map(p=>{const lineup=state.lineups.find(x=>String(x.player_id)===String(p.id));const suspended=lineup?.status==='suspenso';const playerLabel=`${esc(p.full_name||p.name)}${suspended?' <strong class="report-suspended-label">(SUSPENSO)</strong>':''}`;return `<tr><td><b>${p.shirt_number||'—'}</b></td><td>${playerLabel}</td><td>${esc(p.nickname||'—')}</td><td>${esc(cat(p.category))}</td><td>${age(p.birth_date)}</td></tr>`}).join('');return `<div class="report-preview sumula-print"><div class="sumula-match"><div><b>${flag(h)} ${esc(h)}</b><strong>${m.home_score||0} × ${m.away_score||0}</strong><b>${esc(a)} ${flag(a)}</b></div><p><b>Status:</b> ${status} &nbsp; <b>Data:</b> ${fmtDate(m.scheduled_at)} &nbsp; <b>Campo:</b> ${esc(m.field_name||'—')}</p></div><div class="sumula-officials"><b>Arbitragem:</b> Árbitro: ${esc(ref(m.referee_id))} • Assistente 1: ${esc(ref(m.assistant_1_id))} • Assistente 2: ${esc(ref(m.assistant_2_id))} • Mesário: ${esc(ref(m.fourth_official_id))}</div><div class="sumula-grid sumula-grid-stacked"><div><h3>${flag(h)} ${esc(h)}</h3><table class="sumula-roster-table"><colgroup><col style="width:5%"><col style="width:40%"><col style="width:20%"><col style="width:23%"><col style="width:12%"></colgroup><tr><th>Nº</th><th>NOME COMPLETO</th><th>APELIDO</th><th>CATEGORIA</th><th>IDADE</th></tr>${lineupRows(m.home_team_id)}</table></div><div><h3>${flag(a)} ${esc(a)}</h3><table class="sumula-roster-table"><colgroup><col style="width:5%"><col style="width:40%"><col style="width:20%"><col style="width:23%"><col style="width:12%"></colgroup><tr><th>Nº</th><th>NOME COMPLETO</th><th>APELIDO</th><th>CATEGORIA</th><th>IDADE</th></tr>${lineupRows(m.away_team_id)}</table></div></div><h3>Eventos da partida</h3><table><tr><th>Tempo</th><th>Evento</th><th>Equipe</th><th>Detalhes</th></tr>${eventRows||'<tr><td colspan="4">Nenhuma ocorrência registrada.</td></tr>'}</table></div>`}
 function matchCard(m){const h=teamName(m.home_team_id),a=teamName(m.away_team_id);return `<div class="matchmini"><div>${flag(h)} <b>${esc(h)}</b></div><div class="scoremini">${m.home_score}<span>×</span>${m.away_score}</div><div><b>${esc(a)}</b> ${flag(a)}</div><button class="smallbtn" data-open-match="${m.id}">Súmula</button></div>`}
 function liveSheet(){
   const m=state.selectedMatch;
@@ -561,18 +1141,63 @@ function liveSheet(){
         ${publicInfo}
         <div class="officials">${official(m.referee_id,'Árbitro')}${official(m.assistant_1_id,'Assistente 1')}${official(m.assistant_2_id,'Assistente 2')}${official(m.fourth_official_id,'Mesário')}</div>
       </div>
-      <div class="clock"><div id="matchClock">${matchClock(m)}</div><small>${state.timerHalf==='2T'?'2º TEMPO':state.timerHalf==='1T'?'1º TEMPO':m.status==='encerrado'?'ENCERRADO':'PARADO'}</small></div>
+      <div class="clock"><div class="digital-wall-clock" id="digitalWallClock">${new Date().toLocaleTimeString('pt-BR',{hour12:false})}</div><div id="matchClock">${matchClock(m)}</div><small>${state.timerHalf==='2T'?'2º TEMPO':state.timerHalf==='1T'?'1º TEMPO':m.status==='encerrado'?'ENCERRADO':'PARADO'}</small></div>
     </div>
     ${controlBar(m)}
     ${correctionPanel(m)}
     <div class="sheet-content-stack">
       ${publicMode?'':eventPanel(m)}
-      ${lineupPanel(m)}
       ${eventTimeline(m)}
+      ${lineupPanel(m)}
+      <div class="live-voting-shortcut"><button type="button" class="primary" data-live-match-voting="${m.id}">🗳️ Acessar votação de melhor atleta desta partida</button></div>
+      ${canLiveOperate()?`<div class="save-lineup-bar"><button class="secondary save-lineup-btn" data-action="saveLineup" ${m.status==='encerrado'?'disabled':''}>💾 Salvar situação dos atletas</button></div>`:''}
     </div>
   </div>`;
 }
+let digitalClockInterval=null;
+function updateDigitalWallClock(){
+  const el=document.querySelector('#digitalWallClock');
+  if(el)el.textContent=new Date().toLocaleTimeString('pt-BR',{hour12:false});
+}
+function startDigitalWallClock(){
+  stopDigitalWallClock();
+  const el=document.getElementById('digitalWallClock');
+  if(!el)return;
+  el.style.cssText='display:block!important;visibility:visible!important;opacity:1!important;position:relative!important;width:100%!important;min-height:26px!important;margin:0 0 7px!important;padding:4px 6px!important;box-sizing:border-box!important;background:#e8f5ed!important;border:1px solid #9bcbb0!important;border-radius:7px!important;color:#075b36!important;font-family:Arial,sans-serif!important;font-size:20px!important;font-weight:900!important;line-height:1.25!important;letter-spacing:2px!important;text-align:center!important;font-variant-numeric:tabular-nums!important;';
+  updateDigitalWallClock();
+  digitalClockInterval=setInterval(updateDigitalWallClock,1000);
+}
+function stopDigitalWallClock(){
+  if(digitalClockInterval)clearInterval(digitalClockInterval);
+  digitalClockInterval=null;
+}
+function ensureDigitalWallClockStyles(){
+  if(document.getElementById('digitalWallClockStyles'))return;
+  const style=document.createElement('style');
+  style.id='digitalWallClockStyles';
+  style.textContent=`#digitalWallClock.digital-wall-clock{display:block!important;visibility:visible!important;opacity:1!important;min-height:26px!important;margin:0 0 7px!important;padding:4px 6px!important;box-sizing:border-box!important;background:#e8f5ed!important;border:1px solid #9bcbb0!important;border-radius:7px!important;color:#075b36!important;font-family:Arial,sans-serif!important;font-size:20px!important;font-weight:900!important;line-height:1.25!important;letter-spacing:2px!important;text-align:center!important;font-variant-numeric:tabular-nums!important}.clock #matchClock{font-variant-numeric:tabular-nums}`;
+  document.head.appendChild(style);
+}
 function matchClock(m){if(state.timerHalf)return fmtSec(elapsedSeconds(m));if(m?.status==='encerrado')return fmtSec((m.second_half_elapsed_seconds||0)+(m.first_half_elapsed_seconds||0));return '00:00'}
+function liveRuntimeKey(matchId){return `ouro_prata_live_runtime_v71_${state.competition?.id||'sem_competicao'}_${matchId}`}
+function saveLiveRuntimeState(){
+  const matchId=state.selectedMatch?.id;if(!matchId)return;
+  const snapshot={version:1,matchId:String(matchId),timerHalf:state.timerHalf||null,timerStartedAt:state.timerStartedAt||null,eventClockSeconds:Number(state.eventClockSeconds)||0,eventHalf:state.eventHalf||'1T',eventType:state.eventType||'gol',eventTimerStartedAt:state.eventTimerStartedAt||null,savedAt:new Date().toISOString()};
+  try{localStorage.setItem(liveRuntimeKey(matchId),JSON.stringify(snapshot))}catch(e){console.warn('Não foi possível preservar o estado ao vivo neste dispositivo.',e)}
+}
+function restoreLiveRuntimeState(matchId,match){
+  let snapshot=null;try{snapshot=JSON.parse(localStorage.getItem(liveRuntimeKey(matchId))||'null')}catch{}
+  if(!snapshot||String(snapshot.matchId)!==String(matchId))return;
+  state.timerHalf=snapshot.timerHalf==='1T'||snapshot.timerHalf==='2T'?snapshot.timerHalf:null;
+  state.timerStartedAt=snapshot.timerStartedAt||null;
+  state.eventClockSeconds=Math.max(0,Number(snapshot.eventClockSeconds)||0);
+  state.eventHalf=snapshot.eventHalf==='2T'?'2T':'1T';
+  state.eventType=snapshot.eventType||'gol';
+  state.eventTimerStartedAt=snapshot.eventTimerStartedAt||null;
+  if(match?.status==='encerrado'){state.timerStartedAt=null;state.eventTimerStartedAt=null;state.timerHalf=null;}
+  if(state.timerStartedAt&&Number.isNaN(new Date(state.timerStartedAt).getTime()))state.timerStartedAt=null;
+  if(state.eventTimerStartedAt&&Number.isNaN(new Date(state.eventTimerStartedAt).getTime()))state.eventTimerStartedAt=null;
+}
 function fmtSec(s){const min=Math.floor(s/60),sec=s%60;return String(min).padStart(2,'0')+':'+String(sec).padStart(2,'0')}
 function controlBar(m){if(!canLiveOperate())return `<div class="public-live-banner">🔴 <b>Acompanhamento ao vivo</b></div>`;const disabled=m.status==='encerrado';return `<div class="controlbar"><button class="${state.timerHalf==='1T'?'primary half-active':''}" ${disabled?'disabled':''} data-action="start1">▶ Iniciar 1º tempo</button><button class="${state.timerHalf==='2T'?'primary half-active':''}" ${disabled?'disabled':''} data-action="start2">▶ Iniciar 2º tempo</button><button ${disabled?'disabled':''} data-action="pause">⏸ Pausar</button><button ${disabled?'disabled':''} data-minute-adjust="1">+ 1 min</button><button ${disabled?'disabled':''} data-clock-adjust="1">+ 1 seg</button><button ${disabled?'disabled':''} data-minute-adjust="-1">− 1 min</button><button ${disabled?'disabled':''} data-clock-adjust="-1">− 1 seg</button><button ${disabled?'disabled':''} data-action="resetMatchClock">↺ Zerar tempo</button><button class="danger" ${disabled?'disabled':''} data-action="finish">■ Encerrar partida</button></div>`}
 function correctionPanel(m){if(!canLiveOperate()||!m.reopened_at||m.status!=='agendado')return '';return `<div class="panel correction"><div class="panelhead"><div><h3>🔧 Correção da partida</h3><p class="muted">Partida reaberta. Você pode corrigir o resultado e os eventos.</p></div></div><div class="eventform"><label>Placar ${esc(teamName(m.home_team_id))}<input id="corrHome" type="number" min="0" value="${m.home_score||0}"></label><label>Placar ${esc(teamName(m.away_team_id))}<input id="corrAway" type="number" min="0" value="${m.away_score||0}"></label><button class="primary" data-action="saveScoreCorrection">💾 Salvar resultado</button></div></div>`}
@@ -581,16 +1206,15 @@ function eventPanel(m){
   const disabled=locked||!canLiveOperate();
   const types=[['gol','⚽','Gol'],['gol_contra','🥅','Gol Contra'],['cartao_amarelo','🟨','Cartão Amarelo'],['cartao_vermelho','🟥','Cartão Vermelho'],['substituicao','🔄','Substituição']];
   return `<div class="eventpanel ${locked?'eventpanel-locked':''}">
-    <div class="panelhead"><div><h3>Registrar ocorrência</h3><span class="muted">Eventos da partida</span></div><span class="tag">${state.events.length} eventos</span></div>
     ${locked?'<div class="notice event-locked-notice">🔒 <b>Partida encerrada.</b> Não é permitido incluir ou alterar ocorrências. Para correções, utilize <b>Reabrir partida</b>.</div>':''}
     ${!locked&&!canLiveOperate()?'<div class="notice">🔒 Faça login com perfil autorizado para registrar ocorrências.</div>':''}
     <div class="event-section"><label>Tempo da ocorrência</label>
-      <div class="event-half-selector"><button type="button" class="smallbtn event-half-btn ${state.eventHalf==='1T'?'event-half-active':''}" data-event-half="1T" ${disabled?'disabled':''}>1º Tempo</button><button type="button" class="smallbtn event-half-btn ${state.eventHalf==='2T'?'event-half-active':''}" data-event-half="2T" ${disabled?'disabled':''}>2º Tempo</button></div>
       <div class="event-clock-layout">
-        <div class="event-adjust-group"><button type="button" class="smallbtn" data-event-clock-adjust="60" ${disabled?'disabled':''}>+ 1 min</button><button type="button" class="smallbtn" data-event-clock-adjust="1" ${disabled?'disabled':''}>+ 1 seg</button><button type="button" class="smallbtn" data-event-clock-adjust="-60" ${disabled?'disabled':''}>− 1 min</button><button type="button" class="smallbtn" data-event-clock-adjust="-1" ${disabled?'disabled':''}>− 1 seg</button></div>
+        <div class="event-half-selector"><button type="button" class="smallbtn event-half-btn ${state.eventHalf==='1T'?'event-half-active':''}" data-event-half="1T" ${disabled?'disabled':''}>1º Tempo</button><button type="button" class="smallbtn event-half-btn ${state.eventHalf==='2T'?'event-half-active':''}" data-event-half="2T" ${disabled?'disabled':''}>2º Tempo</button></div>
         <span class="event-clock" id="eventClock">${fmtSec(state.eventClockSeconds)}</span>
-        <div class="event-timer-actions"><button type="button" class="smallbtn primary" data-event-timer="toggle" ${disabled?'disabled':''}>${state.eventTimerStartedAt?'⏸ Pausar':'▶ Cronômetro'}</button><button type="button" class="smallbtn" data-event-timer="reset" ${disabled?'disabled':''}>↺ Zerar</button></div>
+        <div class="event-timer-actions"><button type="button" class="smallbtn primary" data-event-timer="toggle" ${disabled?'disabled':''}>${state.eventTimerStartedAt?'⏸ Pausar':'▶ Cronômetro'}</button><button type="button" class="smallbtn primary" data-event-timer="reset" ${disabled?'disabled':''}>↺ Zerar</button></div>
       </div>
+      <div class="event-adjust-group"><button type="button" class="smallbtn" data-event-clock-adjust="60" ${disabled?'disabled':''}>+ 1 min</button><button type="button" class="smallbtn" data-event-clock-adjust="1" ${disabled?'disabled':''}>+ 1 seg</button><button type="button" class="smallbtn" data-event-clock-adjust="-60" ${disabled?'disabled':''}>− 1 min</button><button type="button" class="smallbtn" data-event-clock-adjust="-1" ${disabled?'disabled':''}>− 1 seg</button></div>
       <small class="muted">Tempo selecionado: <b>${state.eventHalf==='2T'?'2º tempo':'1º tempo'}</b> • o cronômetro da ocorrência zera após o registro.</small>
     </div>
     <div class="event-section"><label>Tipo de ocorrência</label><div class="event-type-grid">${types.map(([v,icon,label],i)=>`<button type="button" class="event-type-btn ${(state.eventType||'gol')===v?'selected':''}" data-event-type="${v}" ${disabled?'disabled':''}><span>${icon}</span><b>${label}</b></button>`).join('')}</div><select id="eventType" class="event-type-hidden" aria-hidden="true"><option value="gol" ${(state.eventType||'gol')==='gol'?'selected':''}>Gol</option><option value="gol_contra" ${(state.eventType||'gol')==='gol_contra'?'selected':''}>Gol Contra</option><option value="cartao_amarelo" ${(state.eventType||'gol')==='cartao_amarelo'?'selected':''}>Cartão Amarelo</option><option value="cartao_vermelho" ${(state.eventType||'gol')==='cartao_vermelho'?'selected':''}>Cartão Vermelho</option><option value="substituicao" ${(state.eventType||'gol')==='substituicao'?'selected':''}>Substituição</option></select></div>
@@ -608,10 +1232,10 @@ function eventElapsedSeconds(){return state.eventClockSeconds+(state.eventTimerS
 function currentMinute(){return Math.floor(eventElapsedSeconds()/60)}
 function currentSecond(){return eventElapsedSeconds()%60}
 function currentClock(){return fmtSec(eventElapsedSeconds())}
-function adjustEventClock(delta){if(!canLiveOperate()||state.selectedMatch?.status==='encerrado')return;state.eventClockSeconds=Math.max(0,state.eventClockSeconds+delta);updateEventClockDom()}
+function adjustEventClock(delta){if(!canLiveOperate()||state.selectedMatch?.status==='encerrado')return;state.eventClockSeconds=Math.max(0,state.eventClockSeconds+delta);saveLiveRuntimeState();updateEventClockDom()}
 function updateEventClockDom(){const t=fmtSec(state.eventClockSeconds);document.querySelectorAll('#eventClock,.sub-clock-inline .event-clock').forEach(el=>el.textContent=t);const mi=document.querySelector('#eventMinute');if(mi)mi.value=Math.floor(state.eventClockSeconds/60)}
-function toggleEventTimer(){if(!canLiveOperate()||state.selectedMatch?.status==='encerrado')return;if(state.eventTimerStartedAt){state.eventClockSeconds+=Math.max(0,Math.floor((Date.now()-new Date(state.eventTimerStartedAt).getTime())/1000));state.eventTimerStartedAt=null;stopEventTicker()}else{state.eventTimerStartedAt=new Date().toISOString();startEventTicker()}render()}
-function resetEventTimer(){if(!canLiveOperate()||state.selectedMatch?.status==='encerrado')return;state.eventTimerStartedAt=null;stopEventTicker();state.eventClockSeconds=0;render()}
+function toggleEventTimer(){if(!canLiveOperate()||state.selectedMatch?.status==='encerrado')return;if(state.eventTimerStartedAt){state.eventClockSeconds+=Math.max(0,Math.floor((Date.now()-new Date(state.eventTimerStartedAt).getTime())/1000));state.eventTimerStartedAt=null;stopEventTicker()}else{state.eventTimerStartedAt=new Date().toISOString();startEventTicker()}saveLiveRuntimeState();render()}
+function resetEventTimer(){if(!canLiveOperate()||state.selectedMatch?.status==='encerrado')return;if(!window.confirm('Confirma zerar o cronômetro do tempo de ocorrência?'))return;state.eventTimerStartedAt=null;stopEventTicker();state.eventClockSeconds=0;saveLiveRuntimeState();render()}
 function startEventTicker(){stopEventTicker();state.eventTimerInterval=setInterval(()=>{const base=state.eventClockSeconds;const running=state.eventTimerStartedAt?Math.max(0,Math.floor((Date.now()-new Date(state.eventTimerStartedAt).getTime())/1000)):0;const t=fmtSec(base+running);document.querySelectorAll('#eventClock,.sub-clock-inline .event-clock').forEach(el=>el.textContent=t);const mi=document.querySelector('#eventMinute');if(mi)mi.value=Math.floor((base+running)/60)},1000)}
 function stopEventTicker(){if(state.eventTimerInterval)clearInterval(state.eventTimerInterval);state.eventTimerInterval=null}
 function eventTimeline(m=state.selectedMatch){
@@ -636,20 +1260,31 @@ function eventTimeline(m=state.selectedMatch){
 function eventIcon(t){return {gol:'⚽',gol_contra:'🥅',cartao_amarelo:'🟨',cartao_vermelho:'🟥',substituicao:'🔄',incidente:'📝'}[t]||'•'}
 function eventLabel(t){return {gol:'Gol',gol_contra:'Gol Contra',cartao_amarelo:'Cartão amarelo',cartao_vermelho:'Cartão vermelho',substituicao:'Substituição',incidente:'Incidente'}[t]||t}
 function lineupStatusLabel(st){return st==='titular'?'Titular':st==='suspenso'?'Suspenso':st==='nao_compareceu'?'Ausente':'Reserva'}
-function lineupCountHtml(tid){const ps=state.players.filter(p=>p.team_id===tid);const counts={titular:0,reserva:0,nao_compareceu:0,suspenso:0};ps.forEach(p=>{const st=state.lineups.find(x=>x.player_id===p.id)?.status||'nao_compareceu';counts[st]=(counts[st]||0)+1});const n=v=>String(v||0).padStart(2,'0');return `<div class="lineup-counts" data-lineup-counts="${esc(tid)}"><span><b>${n(counts.titular)}</b> Titulares</span><span><b>${n(counts.reserva)}</b> Reservas</span><span><b>${n(counts.nao_compareceu)}</b> Ausente</span><span><b>${n(counts.suspenso)}</b> Suspenso</span></div>`}
-function updateLineupCounts(teamEl){if(!teamEl)return;const counts={titular:0,reserva:0,nao_compareceu:0,suspenso:0};teamEl.querySelectorAll('[data-lineup-status]').forEach(b=>{const st=b.dataset.status||'nao_compareceu';counts[st]=(counts[st]||0)+1});const n=v=>String(v||0).padStart(2,'0');const box=teamEl.querySelector('[data-lineup-counts]');if(box)box.innerHTML=`<span><b>${n(counts.titular)}</b> Titulares</span><span><b>${n(counts.reserva)}</b> Reservas</span><span><b>${n(counts.nao_compareceu)}</b> Ausente</span><span><b>${n(counts.suspenso)}</b> Suspenso</span>`}
-function lineupPanel(m){const editable=canLiveOperate()&&m.status!=='encerrado';const teamBlocks=[m.home_team_id,m.away_team_id].map(tid=>{const ps=state.players.filter(p=>p.team_id===tid).sort((a,b)=>(a.shirt_number||999)-(b.shirt_number||999));return `<div class="lineupteam" data-lineup-team="${esc(tid)}"><div class="lineupteam-head"><div class="lineupteam-title"><h4>${flag(teamName(tid))} ${esc(teamName(tid))}</h4>${lineupCountHtml(tid)}</div><span class="tag">${ps.length} atletas</span></div><div class="lineup-list">${ps.length?ps.map(p=>{const l=state.lineups.find(x=>x.player_id===p.id);const st=l?.status||'nao_compareceu';const suspended=st==='suspenso';const present=!['nao_compareceu','suspenso'].includes(st);const nm=esc(p.full_name||p.name||'');const category=esc(cat(p.category)||'—');const situationLabel=lineupStatusLabel(st);return `<div class="playerline lineup-player-row ${present?'is-present':'is-absent'} ${suspended?'is-suspended':''}" data-player-row="${p.id}"><label class="presence-control"><input type="checkbox" data-lineup-present="${p.id}" ${present?'checked':''} ${suspended||!editable?'disabled':''}><span class="presence-box"></span><span class="player-name-wrap"><b>${p.shirt_number?`#${esc(p.shirt_number)} `:''}${nm}</b><small>${category}</small></span></label><button type="button" class="statusbtn ${suspended?'status-suspenso':st==='nao_compareceu'?'status-nao_compareceu':st==='titular'?'status-titular':'status-reserva'}" data-lineup-status="${p.id}" data-status="${st}" ${!editable?'disabled':''}>${situationLabel}</button><button type="button" class="smallbtn verify-player-btn" data-player-data="${p.id}" title="Verificar dados do atleta">📋</button></div>`}).join(''):'<div class="muted">Nenhum atleta cadastrado.</div>'}</div></div>`}).join('');return `<div class="lineuppanel ${m.status==='encerrado'?'lineup-locked':''}"><div class="panelhead"><div><h3>Súmula / escalação</h3><p class="muted">${m.status==='encerrado'?'Partida encerrada: escalação bloqueada. Reabra a partida para fazer correções.':'Defina a situação de cada atleta: Titular, Reserva, Ausente ou Suspenso. Atletas suspensos ficam bloqueados para ocorrências ao vivo.'}</p></div><button class="secondary" data-action="saveLineup" ${!editable?'disabled':''}>💾 Salvar situação dos atletas</button></div><div class="lineup-columns">${teamBlocks}</div></div>`}
+function lineupCategorySummaryHtml(tid){const ps=state.players.filter(p=>p.team_id===tid);const rows={Prata:{titular:0,reserva:0,nao_compareceu:0,suspenso:0},Ouro:{titular:0,reserva:0,nao_compareceu:0,suspenso:0},Diamante:{titular:0,reserva:0,nao_compareceu:0,suspenso:0}};ps.forEach(p=>{const category=String(cat(p.category)||'').trim();const key=Object.keys(rows).find(k=>category.toLocaleLowerCase('pt-BR')===k.toLocaleLowerCase('pt-BR'));if(!key)return;const st=state.lineups.find(x=>x.player_id===p.id)?.status||'nao_compareceu';rows[key][st]=(rows[key][st]||0)+1});const n=v=>String(v||0).padStart(2,'0');return `<div class="lineup-category-summary" data-lineup-category-counts="${esc(tid)}"><div class="lineup-category-summary-title"><span>Categoria</span><span>Titular</span><span>Reserva</span><span>Ausente</span><span>Suspenso</span></div>${Object.keys(rows).map(k=>`<div class="lineup-category-summary-row"><b>${k}</b><span>${n(rows[k].titular)}</span><span>${n(rows[k].reserva)}</span><span>${n(rows[k].nao_compareceu)}</span><span>${n(rows[k].suspenso)}</span></div>`).join('')}</div>`}
+function updateLineupCounts(teamEl){if(!teamEl)return;const tid=teamEl.dataset.lineupTeam;const box=teamEl.querySelector('[data-lineup-category-counts]');if(!tid||!box)return;const ps=[...teamEl.querySelectorAll('[data-player-row]')].map(row=>({id:row.dataset.playerRow,category:row.querySelector('.lineup-category')?.textContent?.trim()||'',status:row.querySelector('[data-lineup-status]')?.dataset.status||'nao_compareceu'}));const rows={Prata:{titular:0,reserva:0,nao_compareceu:0,suspenso:0},Ouro:{titular:0,reserva:0,nao_compareceu:0,suspenso:0},Diamante:{titular:0,reserva:0,nao_compareceu:0,suspenso:0}};ps.forEach(p=>{const key=Object.keys(rows).find(k=>p.category.toLocaleLowerCase('pt-BR')===k.toLocaleLowerCase('pt-BR'));if(key)rows[key][p.status]=(rows[key][p.status]||0)+1});const n=v=>String(v||0).padStart(2,'0');box.innerHTML=`<div class="lineup-category-summary-title"><span>Categoria</span><span>Titular</span><span>Reserva</span><span>Ausente</span><span>Suspenso</span></div>${Object.keys(rows).map(k=>`<div class="lineup-category-summary-row"><b>${k}</b><span>${n(rows[k].titular)}</span><span>${n(rows[k].reserva)}</span><span>${n(rows[k].nao_compareceu)}</span><span>${n(rows[k].suspenso)}</span></div>`).join('')}`}
+function lineupPanel(m){const editable=canLiveOperate()&&m.status!=='encerrado';const teamBlocks=[m.home_team_id,m.away_team_id].map(tid=>{const ps=state.players.filter(p=>p.team_id===tid).sort((a,b)=>(a.shirt_number||999)-(b.shirt_number||999));return `<div class="lineupteam" data-lineup-team="${esc(tid)}"><div class="lineupteam-head"><div class="lineupteam-title"><h4>${flag(teamName(tid))} ${esc(teamName(tid))}</h4></div><span class="tag">${ps.length} atletas</span></div><div class="lineup-category-summary-wrap"><div class="lineup-category-summary-caption">Resumo por categoria</div>${lineupCategorySummaryHtml(tid)}</div><div class="lineup-list">${ps.length?ps.map(p=>{const l=state.lineups.find(x=>x.player_id===p.id);const st=l?.status||'nao_compareceu';const suspended=st==='suspenso';const present=!['nao_compareceu','suspenso'].includes(st);const nm=esc(p.full_name||p.name||'');const category=esc(cat(p.category)||'—');const matchShirt=l?.match_shirt_number??p.shirt_number;const situationLabel=lineupStatusLabel(st);return `<div class="playerline lineup-player-row ${present?'is-present':'is-absent'} ${suspended?'is-suspended':''}" data-player-row="${p.id}"><label class="presence-control"><input type="checkbox" data-lineup-present="${p.id}" ${present?'checked':''} ${suspended||!editable?'disabled':''}><span class="presence-box"></span><span class="player-name-wrap"><b>${matchShirt?`${esc(matchShirt)} `:''}${nm}</b></span></label><span class="lineup-nickname" title="Apelido">${esc(p.nickname||p.apelido||'—')}</span><span class="lineup-category" title="Categoria">${category}</span><button type="button" class="statusbtn ${suspended?'status-suspenso':st==='nao_compareceu'?'status-nao_compareceu':st==='titular'?'status-titular':'status-reserva'}" data-lineup-status="${p.id}" data-status="${st}" ${!editable?'disabled':''}>${situationLabel}</button><button type="button" class="smallbtn verify-player-btn" data-player-data="${p.id}" title="Verificar dados do atleta">📋</button></div>`}).join(''):'<div class="muted">Nenhum atleta cadastrado.</div>'}</div></div>`}).join('');return `<div class="lineuppanel ${m.status==='encerrado'?'lineup-locked':''}"><div class="panelhead"><div><h3>Súmula / escalação</h3><p class="muted">${m.status==='encerrado'?'Partida encerrada: escalação bloqueada. Reabra a partida para fazer correções.':'Defina a situação de cada atleta: Titular, Reserva, Ausente ou Suspenso. Atletas suspensos ficam bloqueados para ocorrências ao vivo.'}</p></div></div><div class="lineup-columns">${teamBlocks}</div></div>`}
 function lineupStatusModal(id){const btn=document.querySelector(`[data-lineup-status="${id}"]`);if(!btn)return;const current=btn.dataset.status||'nao_compareceu';document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="lineupStatusModal"><div class="modalbox lineup-status-modal"><button class="close" data-close>×</button><div class="eyebrow">ESCALAÇÃO</div><h2>Escolha a situação</h2><div class="status-options"><button class="status-option ${current==='titular'?'selected':''}" data-lineup-choice="${id}" data-status="titular">🟢 Titular</button><button class="status-option ${current==='reserva'?'selected':''}" data-lineup-choice="${id}" data-status="reserva">⚪ Reserva</button><button class="status-option ${current==='nao_compareceu'?'selected':''}" data-lineup-choice="${id}" data-status="nao_compareceu">🔴 Ausente</button><button class="status-option ${current==='suspenso'?'selected':''} status-option-suspenso" data-lineup-choice="${id}" data-status="suspenso">⛔ Suspenso</button></div></div></div>`)}
-function playerDataModal(id){const p=state.players.find(x=>String(x.id)===String(id));if(!p)return;const birth=p.birth_date?new Date(p.birth_date+'T00:00:00').toLocaleDateString('pt-BR'):'—';document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="playerDataModal"><div class="modalbox player-data-modal"><button class="close" data-close>×</button><div class="eyebrow">VERIFICAÇÃO DO ATLETA</div><h2>${esc(p.full_name||p.name||'Atleta')}</h2><div class="player-data-grid"><div><small>Nº cadastro</small><b>${esc(p.registration_number??'—')}</b></div><div><small>Camisa</small><b>${esc(p.shirt_number??'—')}</b></div><div><small>Apelido</small><b>${esc(p.nickname||'—')}</b></div><div><small>Posição</small><b>${esc(p.position||'—')}</b></div><div><small>Data nascimento</small><b>${birth}</b></div><div><small>Categoria</small><b>${esc(cat(p.category)||'—')}</b></div><div><small>Equipe</small><b>${flag(teamName(p.team_id))} ${esc(teamName(p.team_id)||'—')}</b></div></div>${p.photo_url?`<img class="player-data-photo" src="${esc(p.photo_url)}" alt="">`:''}<div class="modal-actions"><button class="secondary" data-close>Fechar</button></div></div></div>`)}
+function playerDataModal(id){const p=state.players.find(x=>String(x.id)===String(id));if(!p)return;const m=state.selectedMatch;const lineup=m?state.lineups.find(x=>String(x.player_id)===String(id)&&String(x.match_id)===String(m.id)):null;const matchShirt=lineup?.match_shirt_number??p.shirt_number??'';const editable=!!m&&canLiveOperate()&&m.status!=='encerrado';const birth=p.birth_date?new Date(p.birth_date+'T00:00:00').toLocaleDateString('pt-BR'):'—';document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="playerDataModal"><div class="modalbox player-data-modal"><button class="close" data-close>×</button><div class="eyebrow">VERIFICAÇÃO DO ATLETA</div><h2>${esc(p.full_name||p.name||'Atleta')}</h2><div class="player-data-grid"><div><small>Nº cadastro</small><b>${esc(p.registration_number??'—')}</b></div><div><small>Camisa no cadastro</small><b>${esc(p.shirt_number??'—')}</b></div><div><small>Apelido</small><b>${esc(p.nickname||'—')}</b></div><div><small>Posição</small><b>${esc(p.position||'—')}</b></div><div><small>Data nascimento</small><b>${birth}</b></div><div><small>Categoria</small><b>${esc(cat(p.category)||'—')}</b></div><div><small>Equipe</small><b>${flag(teamName(p.team_id))} ${esc(teamName(p.team_id)||'—')}</b></div></div>${m?`<div class="match-shirt-editor"><label for="matchShirtNumber"><b>Número da camisa nesta partida</b></label><input id="matchShirtNumber" type="number" min="0" max="999" value="${esc(matchShirt)}" ${editable?'':'disabled'}><small class="muted">Esta alteração vale somente para este jogo e não modifica o cadastro do atleta.</small>${editable?`<div class="modal-actions"><button class="primary" data-save-match-shirt="${esc(id)}">💾 Salvar camisa da partida</button></div>`:''}</div>`:''}${p.photo_url?`<img class="player-data-photo" src="${esc(p.photo_url)}" alt="">`:''}<div class="modal-actions"><button class="secondary" data-close>Fechar</button></div></div></div>`)}
+async function saveMatchShirtNumber(playerId){const m=state.selectedMatch;if(!m||!canLiveOperate())return toast('Acesso operacional necessário.','error');if(m.status==='encerrado')return toast('Partida encerrada. Reabra para alterar.','error');const input=document.querySelector('#matchShirtNumber');if(!input)return;const raw=String(input.value??'').trim();if(raw!==''&&(!/^\d{1,3}$/.test(raw)||Number(raw)<0))return toast('Informe um número de camisa válido.','error');const existing=state.lineups.find(x=>String(x.match_id)===String(m.id)&&String(x.player_id)===String(playerId));const value=raw===''?null:Number(raw);let result;if(existing){result=await supabase.from('match_lineups').update({match_shirt_number:value}).eq('match_id',m.id).eq('player_id',playerId)}else{result=await supabase.from('match_lineups').insert({match_id:m.id,player_id:playerId,status:'nao_compareceu',starter_position:null,match_shirt_number:value})}if(result.error)return toast('Não foi possível salvar o número desta partida: '+result.error.message,'error');await loadMatchDetails(m.id,false);document.querySelector('#playerDataModal')?.remove();playerDataModal(playerId);toast('Número da camisa salvo somente para esta partida.','ok')}
 function votePanel(m){const candidates=state.players.filter(p=>state.lineups.some(l=>l.match_id===m.id&&l.player_id===p.id&&l.status==='titular'));const counts=state.votes.reduce((a,v)=>(a[v.player_id]=(a[v.player_id]||0)+1,a),{});return `<div class="votepanel"><h3>Melhor jogador da partida</h3>${candidates.length?candidates.sort((a,b)=>(counts[b.id]||0)-(counts[a.id]||0)).map(p=>`<button class="vote" data-vote="${p.id}" ${!state.session?'disabled':''}>⭐ ${esc(p.name)} <b>${counts[p.id]||0}</b></button>`).join(''):'<div class="muted">Defina a escalação titular para liberar os candidatos.</div>'}</div>`}
-function standingsView(){const rows=state.teams.map(t=>({team:t,j:0,v:0,e:0,d:0,gp:0,gc:0,pts:0}));const map=new Map(rows.map(r=>[r.team.id,r]));state.matches.filter(m=>m.status==='encerrado').forEach(m=>{const h=map.get(m.home_team_id),a=map.get(m.away_team_id);if(!h||!a)return;h.j++;a.j++;h.gp+=m.home_score||0;h.gc+=m.away_score||0;a.gp+=m.away_score||0;a.gc+=m.home_score||0;if(m.home_score>m.away_score){h.v++;h.pts+=3;a.d++}else if(m.home_score<m.away_score){a.v++;a.pts+=3;h.d++}else{h.e++;a.e++;h.pts++;a.pts++}});rows.sort((a,b)=>b.pts-a.pts||(b.gp-b.gc)-(a.gp-a.gc)||b.gp-a.gp||a.team.name.localeCompare(b.team.name));return `<section class="panel"><div class="panelhead"><div><h2>Classificação geral</h2><p class="muted">Calculada automaticamente com as partidas encerradas.</p></div><span class="tag">${state.matches.filter(m=>m.status==='encerrado').length} jogos concluídos</span></div>${classificationTabs('geral')}<div class="tablewrap"><table><tr><th>#</th><th>Time</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GP</th><th>GC</th><th>SG</th><th>Pts</th></tr>${rows.map((r,i)=>`<tr><td><b>${i+1}</b></td><td>${flag(r.team.name)} ${esc(r.team.name)}</td><td>${r.j}</td><td>${r.v}</td><td>${r.e}</td><td>${r.d}</td><td>${r.gp}</td><td>${r.gc}</td><td>${r.gp-r.gc}</td><td><b>${r.pts}</b></td></tr>`).join('')}</table></div></section>`}
+function standingsView(){const rows=state.teams.map(t=>({team:t,j:0,v:0,e:0,d:0,gp:0,gc:0,pts:0,live:[]}));const map=new Map(rows.map(r=>[r.team.id,r]));const matches=state.matches.filter(m=>m.status==='encerrado'||m.status==='ao_vivo');matches.forEach(m=>{const h=map.get(m.home_team_id),a=map.get(m.away_team_id);if(!h||!a)return;const hs=Number(m.home_score)||0,as=Number(m.away_score)||0;h.j++;a.j++;h.gp+=hs;h.gc+=as;a.gp+=as;a.gc+=hs;if(m.status==='ao_vivo'){h.live.push({home:true,hs,as,id:m.id});a.live.push({home:false,hs,as,id:m.id})}if(hs>as){h.v++;h.pts+=3;a.d++}else if(hs<as){a.v++;a.pts+=3;h.d++}else{h.e++;a.e++;h.pts++;a.pts++}});rows.sort((a,b)=>b.pts-a.pts||(b.gp-b.gc)-(a.gp-a.gc)||b.gp-a.gp||a.team.name.localeCompare(b.team.name));const liveCount=state.matches.filter(m=>m.status==='ao_vivo').length;return `<section class="panel"><div class="panelhead"><div><h2>Classificação geral</h2><p class="muted">Atualizada automaticamente durante os jogos ao vivo. A pontuação da partida em andamento é provisória.</p></div><span class="tag">${state.matches.filter(m=>m.status==='encerrado').length} jogos concluídos${liveCount?` • 🔴 ${liveCount} ao vivo`:''}</span></div>${classificationTabs('geral')}<div class="tablewrap"><table><tr><th>#</th><th>Time / placar ao vivo</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GP</th><th>GC</th><th>SG</th><th>Pts</th></tr>${rows.map((r,i)=>`<tr><td><b>${i+1}</b></td><td>${flag(r.team.name)} ${esc(r.team.name)}${r.live.map(l=>` <span class="live-standings-score" title="Placar ao vivo">🔴 <b>${l.home?l.hs:l.as} x ${l.home?l.as:l.hs}</b></span>`).join('')}</td><td>${r.j}</td><td>${r.v}</td><td>${r.e}</td><td>${r.d}</td><td>${r.gp}</td><td>${r.gc}</td><td>${r.gp-r.gc}</td><td><b>${r.pts}</b>${r.live.length?'<small class="provisional-points">* provisório</small>':''}</td></tr>`).join('')}</table></div>${liveCount?'<p class="muted" style="margin-top:10px">🔴 Os placares aparecem somente enquanto a partida estiver ao vivo e desaparecem quando ela for encerrada. * Pontos e posição durante o jogo são provisórios.</p>':''}</section>`}
 function athleteConsultModal(){document.body.insertAdjacentHTML('beforeend',`<style id="athleteConsultModalStyles">#athleteConsultModal{z-index:9999!important;padding:12px!important;overflow:auto!important;-webkit-overflow-scrolling:touch!important}#athleteConsultModal .modalbox.wide{width:min(980px,96vw)!important;max-width:96vw!important;max-height:94vh!important;overflow:hidden!important;display:flex!important;flex-direction:column!important;box-sizing:border-box!important}#athleteConsultModal .modalbox.wide>h2{flex:0 0 auto!important}#athleteConsultSearch{flex:0 0 auto!important}#athleteConsultResults{width:100%!important;min-width:0!important;min-height:0!important;flex:1 1 auto!important;overflow-y:auto!important;overflow-x:hidden!important;max-height:calc(94vh - 145px)!important;-webkit-overflow-scrolling:touch!important;padding-right:3px!important}#athleteConsultResults .tablewrap{width:100%!important;max-width:100%!important;overflow-x:auto!important;overflow-y:visible!important;-webkit-overflow-scrolling:touch!important}#athleteConsultResults table{width:100%!important;min-width:0!important;border-collapse:collapse!important}#athleteConsultResults th,#athleteConsultResults td{white-space:normal!important;word-break:normal!important;overflow-wrap:anywhere!important} @media(max-width:600px){#athleteConsultModal{padding:8px!important}#athleteConsultModal .modalbox.wide{width:calc(100vw - 16px)!important;max-width:calc(100vw - 16px)!important;max-height:94vh!important}#athleteConsultResults{max-height:calc(94vh - 135px)!important}#athleteConsultResults th,#athleteConsultResults td{padding:8px 6px!important;font-size:12px!important}#athleteConsultResults th:nth-child(1),#athleteConsultResults td:nth-child(1){width:10%!important}#athleteConsultResults th:nth-child(2),#athleteConsultResults td:nth-child(2){width:30%!important}#athleteConsultResults th:nth-child(3),#athleteConsultResults td:nth-child(3){width:25%!important}#athleteConsultResults th:nth-child(4),#athleteConsultResults td:nth-child(4){width:20%!important}#athleteConsultResults th:nth-child(5),#athleteConsultResults td:nth-child(5){width:15%!important}}</style><div class="modal" id="athleteConsultModal"><div class="modalbox wide athlete-consult-modal"><button class="close" data-close>×</button><div class="eyebrow">ATLETAS</div><h2>Consultar atletas</h2><input id="athleteConsultSearch" placeholder="Digite nome, nº de cadastro, apelido ou time" autocomplete="off"><div id="athleteConsultResults"></div></div></div>`);const input=document.querySelector('#athleteConsultSearch');const renderResults=()=>{const q=(input?.value||'').trim().toLowerCase();const rows=state.players.filter(p=>!q||[p.registration_number,p.full_name,p.name,p.nickname,teamName(p.team_id)].some(v=>String(v||'').toLowerCase().includes(q))).sort((a,b)=>(Number(a.registration_number)||999999)-(Number(b.registration_number)||999999));const box=document.querySelector('#athleteConsultResults');if(!box)return;box.innerHTML=rows.length?`<div class="tablewrap"><table><tr><th>Nº</th><th>Nome</th><th>Time</th><th>Categoria</th><th>Camisa</th></tr>${rows.map(p=>`<tr><td><b>${esc(p.registration_number??'—')}</b></td><td>${esc(p.full_name||p.name||'—')}</td><td>${flag(teamName(p.team_id))} ${esc(teamName(p.team_id)||'—')}</td><td>${esc(cat(p.category)||'—')}</td><td>${esc(p.shirt_number??'—')}</td></tr>`).join('')}</table></div>`:`<div class="empty">Nenhum atleta encontrado.</div>`};input?.addEventListener('input',renderResults);renderResults();setTimeout(()=>input?.focus(),50)}
 function athleteInscritosModal(){const grouped=state.teams.map(t=>({team:t,players:state.players.filter(p=>p.team_id===t.id)})).filter(x=>x.players.length);document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="athleteInscritosModal"><div class="modalbox wide athlete-inscritos-modal"><button class="close" data-close>×</button><div class="eyebrow">ATLETAS</div><h2>Atletas inscritos</h2><p class="muted">${state.players.length} atleta(s) inscrito(s) neste campeonato.</p>${grouped.length?grouped.map(g=>`<div class="athlete-inscritos-group"><h3>${flag(g.team.name)} ${esc(g.team.name)} <span class="tag">${g.players.length}</span></h3><div class="tablewrap"><table><tr><th>Nº</th><th>Atleta</th><th>Categoria</th><th>Camisa</th></tr>${g.players.slice().sort((a,b)=>(Number(a.registration_number)||999999)-(Number(b.registration_number)||999999)).map(p=>`<tr><td>${esc(p.registration_number??'—')}</td><td>${esc(p.full_name||p.name||'—')}</td><td>${esc(cat(p.category)||'—')}</td><td>${esc(p.shirt_number??'—')}</td></tr>`).join('')}</table></div></div>`).join(''):`<div class="empty">Nenhum atleta inscrito.</div>`}</div></div>`)}
 function list(title,items,type){
   const data = type==='team' ? state.teams : type==='player' ? state.players : type==='referee' ? state.referees : [];
   if(type==='player'){
-    const rows=data.slice().sort((a,b)=>(Number(a.registration_number)||999999)-(Number(b.registration_number)||999999)).map(r=>`<tr><td><b>${esc(r.registration_number??'—')}</b></td><td><b>${r.photo_url?`<img class="avatar-sm" src="${esc(r.photo_url)}" alt="">`:''}${esc(r.full_name||r.name)}</b></td><td>${esc(r.nickname||'—')}</td><td>${esc(r.position||'—')}</td><td>${r.birth_date?new Date(r.birth_date+'T00:00:00').toLocaleDateString('pt-BR'):'—'}</td><td>${esc(cat(r.category))}</td><td><b>${esc(r.shirt_number??'—')}</b></td><td>${esc(teamName(r.team_id)||'—')}</td>${canLiveOperate()?`<td class="actions"><button class="smallbtn" data-edit-crud="player" data-id="${r.id}">✏️ Alterar</button><button class="danger smallbtn" data-delete-crud="player" data-id="${r.id}">🗑️ Excluir</button></td>`:''}</tr>`).join('');
-    return `<section class="panel"><div class="panelhead athlete-panel-head"><div><h2>${title}</h2><p class="muted">Consulte, cadastre, transfira e confira os atletas inscritos neste campeonato.</p></div><div class="athlete-actions"><button class="secondary" data-athlete-consult>🔎 Consultar</button>${canLiveOperate()?'<button class="primary" data-crud="player">➕ Incluir</button>':''}<button class="secondary" data-player-export>📋 Transferir Atletas</button><span class="tag">${items.length} registros</span></div></div>${data.length?`<div class="tablewrap"><table><tr><th>Nº</th><th>Nome Completo</th><th>Apelido</th><th>Posição</th><th>Data Nascimento</th><th>Categoria</th><th>Camisa</th><th>Time</th>${canLiveOperate()?'<th>Ações</th>':''}</tr>${rows}</table></div>`:`<div class="empty">Nenhum registro cadastrado.</div>`}</section>`;
+    const sortKey=window.__ouroAthleteListSort?.key||'registration_number';const sortDir=window.__ouroAthleteListSort?.dir||1;
+    const sortValue=(r,key)=>{if(key==='registration_number'||key==='shirt_number')return Number(r[key])||0;if(key==='birth_date')return r.birth_date||'';if(key==='team')return teamName(r.team_id)||'';if(key==='category')return cat(r.category)||'';return String(key==='full_name'?(r.full_name||r.name||''):r[key]||'').toLocaleLowerCase('pt-BR');};
+    const sorted=data.slice().sort((a,b)=>{const av=sortValue(a,sortKey),bv=sortValue(b,sortKey);return (av<bv?-1:av>bv?1:0)*sortDir;});
+    const rows=sorted.map(r=>`<tr><td><b>${esc(r.registration_number??'—')}</b></td><td><b>${r.photo_url?`<img class="avatar-sm" src="${esc(r.photo_url)}" alt="">`:''}${esc(r.full_name||r.name)}</b></td><td>${esc(r.nickname||'—')}</td><td>${esc(r.position||'—')}</td><td>${r.birth_date?new Date(r.birth_date+'T00:00:00').toLocaleDateString('pt-BR'):'—'}</td><td>${esc(cat(r.category))}</td><td><b>${esc(r.shirt_number??'—')}</b></td><td>${esc(teamName(r.team_id)||'—')}</td>${canLiveOperate()?`<td class="actions"><button class="smallbtn" data-edit-crud="player" data-id="${r.id}">✏️ Alterar</button><button class="danger smallbtn" data-delete-crud="player" data-id="${r.id}">🗑️ Excluir</button></td>`:''}</tr>`).join('');
+    return `<section class="panel"><div class="panelhead athlete-panel-head"><div><h2>${title}</h2><p class="muted">Consulte, cadastre, transfira e confira os atletas inscritos neste campeonato.</p></div><div class="athlete-actions"><button class="secondary" data-athlete-consult>🔎 Consultar</button>${canLiveOperate()?'<button class="primary" data-crud="player">➕ Incluir</button>':''}<button class="secondary" data-player-export>📋 Transferir Atletas</button><span class="tag">${items.length} registros</span></div></div>${data.length?`<div class="tablewrap"><table class="athlete-list-sort"><thead><tr>${[['Nº','registration_number'],['Nome Completo','full_name'],['Apelido','nickname'],['Posição','position'],['Data Nascimento','birth_date'],['Categoria','category'],['Camisa','shirt_number'],['Time','team']].map(([label,key])=>`<th data-athlete-list-sort="${key}" title="Clique para classificar" style="cursor:pointer;user-select:none">${label} <span>${sortKey===key?(sortDir===1?'▲':'▼'):'↕'}</span></th>`).join('')}${canLiveOperate()?'<th>Ações</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`:`<div class="empty">Nenhum registro cadastrado.</div>`}</section>`;
+  }
+  if(type==='referee'){
+    const sortKey=window.__ouroRefereeSort?.key||'name';const sortDir=window.__ouroRefereeSort?.dir||1;
+    const val=(r,key)=>String(key==='details'?(r.registration||'Árbitro'):(r.name||'')).toLocaleLowerCase('pt-BR');
+    const sorted=data.slice().sort((a,b)=>{const av=val(a,sortKey),bv=val(b,sortKey);return (av<bv?-1:av>bv?1:0)*sortDir;});
+    const rows=sorted.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td>${esc(r.registration||'Árbitro')}</td>${canLiveOperate()?`<td class="actions"><button class="smallbtn" data-edit-crud="referee" data-id="${r.id}">✏️ Alterar</button><button class="danger smallbtn" data-delete-crud="referee" data-id="${r.id}">🗑️ Excluir</button></td>`:''}</tr>`).join('');
+    return `<section class="panel"><div class="panelhead"><h2>${title}</h2><div class="panelhead"><span class="tag">${items.length} registros</span>${canLiveOperate()?'<button class="primary" data-crud="referee">➕ Incluir</button>':''}</div></div>${data.length?`<div class="tablewrap"><table><thead><tr><th data-referee-sort="name" title="Clique para classificar" style="cursor:pointer;user-select:none">Nome <span>${sortKey==='name'?(sortDir===1?'▲':'▼'):'↕'}</span></th><th data-referee-sort="details" title="Clique para classificar" style="cursor:pointer;user-select:none">Detalhes <span>${sortKey==='details'?(sortDir===1?'▲':'▼'):'↕'}</span></th>${canLiveOperate()?'<th>Ações</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`:`<div class="empty">Nenhum registro cadastrado.</div>`}</section>`;
   }
   const rows = data.map(r=>{
     const label = type==='team' ? flag(r.name)+' '+esc(r.name) : esc(r.name);
@@ -951,16 +1586,27 @@ async function exportSelectedPlayers(){
   const msg=`Copiar ${rows.length} atleta(s) para o campeonato de destino?${duplicates.length?` ${duplicates.length} já existente(s) serão ignorado(s).`:''}`;
   if(!(await askConfirm(msg)))return;
 
-  // Insere um por vez para identificar exatamente qual atleta falhou.
+  // Insere um por vez e tenta novamente sem campos opcionais se o banco
+  // informar que alguma coluna de foto não existe nesta instalação.
   const ok=[],failed=[];
-  for(const row of rows){
-    const result=await supabase.from('players').insert(row);
+  for(const originalRow of rows){
+    let row={...originalRow};
+    let result=await supabase.from('players').insert(row);
+    const optionalColumns=['photo_path','photo_url'];
+    for(let attempt=0;result.error&&attempt<optionalColumns.length;attempt++){
+      const msg=String(result.error.message||'');
+      const missing=optionalColumns.find(col=>new RegExp('column[^\n]*'+col+'|'+col+'[^\n]*(does not exist|schema cache|not found)','i').test(msg));
+      if(!missing||!(missing in row))break;
+      delete row[missing];
+      result=await supabase.from('players').insert(row);
+    }
     if(result.error)failed.push(`${row.full_name||row.name}: ${result.error.message}`);
     else ok.push(row.full_name||row.name);
   }
 
   if(!ok.length){
-    return toast('Nenhum atleta foi copiado. '+(failed[0]||'Verifique as permissões do cadastro de atletas.'),'error');
+    const detail=failed[0]||'Verifique as permissões do cadastro de atletas.';
+    return toast('Nenhum atleta foi copiado. Motivo informado pelo banco: '+detail,'error');
   }
   document.querySelector('#playerExportModal')?.remove();
   const detail=failed.length?` ${failed.length} atleta(s) não foram copiados.`:'';
@@ -969,15 +1615,19 @@ async function exportSelectedPlayers(){
 }
 
 async function adjustScore(teamId,delta){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(m.status==='encerrado')return;const field=teamId===m.home_team_id?'home_score':'away_score';const value=Math.max(0,Number(m[field]||0)+delta);await updateMatch({[field]:value});}
-async function adjustClock(deltaSeconds){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(m.status==='encerrado')return;const half=state.timerHalf||'1T';const field=half==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';const current=elapsedSeconds(m);const value=Math.max(0,current+deltaSeconds);const running=!!state.timerStartedAt;state.timerStartedAt=running?new Date().toISOString():null;await updateMatch({[field]:value});if(running)startTicker();}
+async function adjustClock(deltaSeconds){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(m.status==='encerrado')return;const half=state.timerHalf||'1T';const field=half==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';const current=elapsedSeconds(m);const value=Math.max(0,current+deltaSeconds);const running=!!state.timerStartedAt;state.timerStartedAt=running?new Date().toISOString():null;saveLiveRuntimeState();await updateMatch({[field]:value});if(running)startTicker();}
 async function adjustMinute(delta){return adjustClock(delta*60)}
 async function adjustSecond(delta){return adjustClock(delta)}
 
 async function updateMatch(values){if(!canLiveOperate()||!state.selectedMatch)return toast('Acesso operacional necessário.','error');const id=state.selectedMatch.id;const {data,error}=await supabase.from('matches').update(values).eq('id',id).select('*').single();if(error)return toast(error.message,'error');state.selectedMatch=data;const idx=state.matches.findIndex(x=>x.id===id);if(idx>=0)state.matches[idx]=data;else state.matches.push(data);render();return data;}
-async function startHalf(half){if(!canLiveOperate())return toast('Entre com perfil autorizado.','error');const m=state.selectedMatch;if(!m||m.status==='encerrado')return;if(state.timerHalf===half&&state.timerStartedAt){toast(half==='1T'?'1º tempo já está em andamento.':'2º tempo já está em andamento.');return}const now=new Date().toISOString();let values={status:'ao_vivo'};if(state.timerStartedAt&&state.timerHalf&&state.timerHalf!==half){const elapsed=Math.max(0,Math.floor((Date.now()-new Date(state.timerStartedAt).getTime())/1000));const oldField=state.timerHalf==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';values[oldField]=(m[oldField]||0)+elapsed}if(half==='1T')values.first_half_started_at=now;else values.second_half_started_at=now;state.timerHalf=half;state.timerStartedAt=now;await updateMatch(values);stopTicker();startTicker()}
-async function pause(){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(!state.timerStartedAt){stopTicker();return}const elapsed=Math.max(0,Math.floor((Date.now()-new Date(state.timerStartedAt).getTime())/1000));const field=state.timerHalf==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';const values={[field]:(m[field]||0)+elapsed};state.timerStartedAt=null;stopTicker();await updateMatch(values);state.timerHalf=state.timerHalf||'1T';render();toast('Cronômetro pausado e tempo salvo.');}
-async function resetMatchClock(){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(m.status==='encerrado')return toast('Partida encerrada. Reabra para corrigir o tempo.','error');const half=state.timerHalf||'1T';if(!(await askConfirm('Zerar o tempo do '+(half==='2T'?'2º':'1º')+' tempo?')))return;stopTicker();state.timerStartedAt=null;state.timerHalf=half;const field=half==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';await updateMatch({[field]:0});render();toast('Tempo zerado.');}
-async function finishMatch(){if(!canLiveOperate())return toast('Entre com perfil autorizado.','error');if(!confirm('Encerrar esta partida e confirmar o placar?'))return;if(state.timerStartedAt)await pause();await updateMatch({status:'encerrado',finished_at:new Date().toISOString()});state.timerStartedAt=null;stopTicker();state.timerHalf=null;await loadMatchDetails(state.selectedMatch.id,false);await loadCompetitionData();await resolvePhaseMatches();await loadCompetitionData();render()}
+function captureMatchStartLineup(){const m=state.selectedMatch;if(!m)return;const map={};(state.lineups||[]).filter(l=>l.match_id===m.id).forEach(l=>{map[String(l.player_id)]=String(l.status||'nao_compareceu')});document.querySelectorAll('[data-player-row]').forEach(row=>{const id=row.dataset.playerRow;const btn=row.querySelector('[data-lineup-status]');if(id&&btn)map[String(id)]=String(btn.dataset.status||'nao_compareceu')});state.matchStartLineupMatchId=m.id;state.matchStartLineup=map}
+function getInitialSubstitutionStatusMap(matchId){const map={};if(state.matchStartLineupMatchId===matchId&&state.matchStartLineup&&Object.keys(state.matchStartLineup).length){Object.assign(map,state.matchStartLineup);return map}(state.lineups||[]).filter(l=>l.match_id===matchId).forEach(l=>{map[String(l.player_id)]=String(l.status||'nao_compareceu')});return map}
+function getCurrentSubstitutionStatusMap(matchId){const map=getInitialSubstitutionStatusMap(matchId);/* Única exceção à escalação inicial: atleta que começou como Ausente pode ser convertido para Reserva. Titular/Reserva definidos no início continuam sendo o parâmetro da partida. */(state.lineups||[]).filter(l=>l.match_id===matchId&&String(map[String(l.player_id)]||'')==='nao_compareceu'&&String(l.status||'')==='reserva').forEach(l=>{map[String(l.player_id)]='reserva'});document.querySelectorAll('[data-lineup-status]').forEach(btn=>{const id=String(btn.dataset.lineupStatus||'');if(id&&String(map[id]||'')==='nao_compareceu'&&String(btn.dataset.status||'')==='reserva')map[id]='reserva'});const eventSource=(state.events||[]).some(e=>String(e.match_id)===String(matchId))?state.events:(state.allEvents||[]);
+const events=eventSource.filter(e=>String(e.match_id)===String(matchId)&&e.type==='substituicao'&&e.player_id&&e.related_player_id).slice().sort((a,b)=>{const ha=a.half==='2T'?2:1,hb=b.half==='2T'?2:1;return ha-hb||(((Number(a.minute)||0)*60+(Number(a.second)||0))-((Number(b.minute)||0)*60+(Number(b.second)||0)))||String(a.created_at||'').localeCompare(String(b.created_at||''))});events.forEach(e=>{const out=String(e.player_id),inn=String(e.related_player_id);if(map[out]==='titular'&&map[inn]==='reserva'){map[out]='reserva';map[inn]='titular'}});return map}
+async function startHalf(half){if(!canLiveOperate())return toast('Entre com perfil autorizado.','error');const m=state.selectedMatch;if(!m||m.status==='encerrado')return;if(state.timerHalf&&state.timerHalf!==half&&!window.confirm(`Confirma a troca para iniciar o ${half==='1T'?'1º':'2º'} tempo?`))return;if(state.timerHalf===half&&state.timerStartedAt){toast(half==='1T'?'1º tempo já está em andamento.':'2º tempo já está em andamento.');return}if(state.matchStartLineupMatchId!==m.id||!Object.keys(state.matchStartLineup||{}).length)captureMatchStartLineup();const now=new Date().toISOString();let values={status:'ao_vivo'};if(state.timerStartedAt&&state.timerHalf&&state.timerHalf!==half){const elapsed=Math.max(0,Math.floor((Date.now()-new Date(state.timerStartedAt).getTime())/1000));const oldField=state.timerHalf==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';values[oldField]=(m[oldField]||0)+elapsed}if(half==='1T')values.first_half_started_at=now;else values.second_half_started_at=now;state.timerHalf=half;state.timerStartedAt=now;const eventWasRunning=!!state.eventTimerStartedAt;stopEventTicker();state.eventHalf=half;state.eventClockSeconds=0;state.eventTimerStartedAt=eventWasRunning?now:null;saveLiveRuntimeState();await updateMatch(values);stopTicker();startTicker()}
+async function pause(){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(!state.timerStartedAt){stopTicker();return}const elapsed=Math.max(0,Math.floor((Date.now()-new Date(state.timerStartedAt).getTime())/1000));const field=state.timerHalf==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';const values={[field]:(m[field]||0)+elapsed};state.timerStartedAt=null;stopTicker();state.timerHalf=state.timerHalf||'1T';saveLiveRuntimeState();await updateMatch(values);render();toast('Cronômetro pausado e tempo salvo.');}
+async function resetMatchClock(){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(m.status==='encerrado')return toast('Partida encerrada. Reabra para corrigir o tempo.','error');const half=state.timerHalf||'1T';if(!(await askConfirm('Zerar o tempo do '+(half==='2T'?'2º':'1º')+' tempo?')))return;stopTicker();state.timerStartedAt=null;state.timerHalf=half;const field=half==='2T'?'second_half_elapsed_seconds':'first_half_elapsed_seconds';saveLiveRuntimeState();await updateMatch({[field]:0});render();toast('Tempo zerado.');}
+async function finishMatch(){if(!canLiveOperate())return toast('Entre com perfil autorizado.','error');if(!(await confirmLeaveLineup()))return;if(!confirm('Encerrar esta partida e confirmar o placar?'))return;if(state.timerStartedAt)await pause();await updateMatch({status:'encerrado',finished_at:new Date().toISOString()});state.timerStartedAt=null;stopTicker();state.timerHalf=null;state.eventTimerStartedAt=null;stopEventTicker();saveLiveRuntimeState();await loadMatchDetails(state.selectedMatch.id,false);await loadCompetitionData();await resolvePhaseMatches();await loadCompetitionData();render()}
 async function addEvent(){
   if(!canLiveOperate())return toast('Acesso operacional necessário.','error');
   const m=state.selectedMatch;if(!m)return;if(m.status==='encerrado')return toast('Partida encerrada: não é permitido registrar ocorrências.','error');
@@ -991,17 +1641,28 @@ async function addEvent(){
   const second=elapsed%60;
   const half=state.eventHalf||'1T';
   if(!team_id)return toast('Selecione a equipe.','error');
-  if(type==='substituicao'){if(!player_id||!related_player_id)return toast('Informe quem sai e quem entra.','error');if(player_id===related_player_id)return toast('O atleta que sai não pode ser o mesmo que entra.','error');if(suspendedIds.has(String(player_id))||suspendedIds.has(String(related_player_id)))return toast('Atleta suspenso não pode participar de ocorrências ou substituições nesta partida.','error');}
+  if(type==='substituicao'){
+    if(!player_id||!related_player_id)return toast('Informe quem sai e quem entra.','error');
+    if(player_id===related_player_id)return toast('O atleta que sai não pode ser o mesmo que entra.','error');
+    if(suspendedIds.has(String(player_id))||suspendedIds.has(String(related_player_id)))return toast('Atleta suspenso não pode participar de ocorrências ou substituições nesta partida.','error');
+    const lineupStatus=new Map(Object.entries(getCurrentSubstitutionStatusMap(m.id)));
+    if(lineupStatus.get(String(player_id))!=='titular')return toast('Quem sai deve ser um atleta Titular.','error');
+    if(lineupStatus.get(String(related_player_id))!=='reserva')return toast('Quem entra deve ser um atleta Reserva.','error');
+  }
   else if(!player_id)return toast('Selecione o atleta.','error');
   if(player_id&&suspendedIds.has(String(player_id)))return toast('Atleta suspenso: ocorrência bloqueada.','error');
   if(!(await askConfirm(type==='substituicao'?'Salvar esta substituição?':'Salvar esta ocorrência?')))return;
   const payload={match_id:m.id,team_id,player_id,related_player_id,minute,second,half,added_minute:null,description:type==='substituicao'?`Substituição: ${playerName(player_id)} por ${playerName(related_player_id)}`:null,type,created_by:state.session.user.id};
   const {error}=await supabase.from('match_events').insert(payload);if(error)return toast(error.message,'error');
+  if(type==='substituicao'){
+    // A condição Titular/Reserva da Súmula permanece como foi cadastrada no início da partida.
+    // A elegibilidade das próximas substituições é calculada pelos eventos já registrados.
+  }
   if(type==='gol'||type==='gol_contra'){const scoringTeam=type==='gol_contra'?(team_id===m.home_team_id?m.away_team_id:m.home_team_id):team_id;const field=scoringTeam===m.home_team_id?'home_score':'away_score';await supabase.from('matches').update({[field]:(m[field]||0)+1}).eq('id',m.id)}
   await loadMatchDetails(m.id,false);const fresh=await supabase.from('matches').select('*').eq('id',m.id).maybeSingle();if(fresh.data){state.selectedMatch=fresh.data;const idx=state.matches.findIndex(x=>x.id===m.id);if(idx>=0)state.matches[idx]=fresh.data;}state.eventType='gol';render();toast(type==='substituicao'?'Substituição salva.':'Ocorrência salva.');
 }
 
-async function saveLineup(){if(!canLiveOperate())return toast('Acesso operacional necessário.','error');const m=state.selectedMatch;if(!m)return;if(m.status==='encerrado')return toast('Partida encerrada: a súmula/escalação está bloqueada. Reabra a partida para alterar.','error');const rows=[...document.querySelectorAll('[data-lineup-status]')].map((b,i)=>{const id=b.dataset.lineupStatus;const status=b.dataset.status||'nao_compareceu';return {match_id:m.id,player_id:id,status,starter_position:status==='titular'?i+1:null}});const del=await supabase.from('match_lineups').delete().eq('match_id',m.id);if(del.error)return toast(del.error.message,'error');const {error}=rows.length?await supabase.from('match_lineups').insert(rows):{error:null};if(error)return toast(error.message,'error');await loadMatchDetails(m.id);toast('Situação dos atletas salva.');}
+async function saveLineup(){if(!canLiveOperate())return toast('Acesso operacional necessário.','error');const m=state.selectedMatch;if(!m)return;if(m.status==='encerrado')return toast('Partida encerrada: a súmula/escalação está bloqueada. Reabra a partida para alterar.','error');if(!validateLineupStarterLimit())return;const rows=[...document.querySelectorAll('[data-lineup-status]')].map((b,i)=>{const id=b.dataset.lineupStatus;const status=b.dataset.status||'nao_compareceu';const previous=state.lineups.find(x=>String(x.player_id)===String(id));return {match_id:m.id,player_id:id,status,starter_position:status==='titular'?i+1:null,match_shirt_number:previous?.match_shirt_number??null}});const del=await supabase.from('match_lineups').delete().eq('match_id',m.id);if(del.error)return toast(del.error.message,'error');const {error}=rows.length?await supabase.from('match_lineups').insert(rows):{error:null};if(error)return toast(error.message,'error');state.lineupDirty=false;await loadMatchDetails(m.id);toast('Situação dos atletas salva.');}
 async function vote(player_id){if(!state.session)return openAuth();const {error}=await supabase.from('match_votes').insert({match_id:state.selectedMatch.id,player_id,voter_id:state.session.user.id,vote_type:'melhor_jogador'});if(error)return toast(error.message,'error');toast('Voto registrado.','ok');}
 async function reopenMatch(id){if(!canOperate())return;const ok=await askConfirm('Reabrir esta partida para correção? O placar e os eventos serão preservados.');if(!ok)return;const {error}=await supabase.from('matches').update({status:'agendado',finished_at:null,reopened_at:new Date().toISOString(),reopened_by:state.session.user.id}).eq('id',id);if(error)return toast(error.message,'error');toast('Partida reaberta. Agora você pode alterar resultado e eventos.');await load();}
 async function saveScoreCorrection(){if(!canOperate())return;const m=state.selectedMatch;if(!m?.reopened_at)return toast('Reabra a partida antes de corrigir o resultado.','error');const home=Math.max(0,Number(document.querySelector('#corrHome')?.value)||0),away=Math.max(0,Number(document.querySelector('#corrAway')?.value)||0);const {error}=await supabase.from('matches').update({home_score:home,away_score:away}).eq('id',m.id);if(error)return toast(error.message,'error');await loadMatchDetails(m.id,false);await load();toast('Resultado corrigido.');}
@@ -1050,7 +1711,10 @@ function sponsorModal(id=null){const c=id?state.sponsors.find(x=>x.id===id):null
 async function saveSponsor(id=''){if(!canOperate())return;const current=id?state.sponsors.find(x=>x.id===id):null;const name=document.querySelector('#spName').value.trim();if(!name)return toast('Informe o nome.','error');const file=document.querySelector('#spLogoFile')?.files?.[0];let logo_url=current?.logo_url||null,logo_path=current?.logo_path||null;if(file){const target=id||crypto.randomUUID();const path=`${state.competition.id}/sponsors/${target}-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;const up=await supabase.storage.from('ouro-prata-arquivos').upload(path,file,{upsert:true});if(up.error)return toast(up.error.message,'error');logo_path=path;logo_url=supabase.storage.from('ouro-prata-arquivos').getPublicUrl(path).data.publicUrl;}const row={competition_id:state.competition.id,name,logo_url,logo_path,website:document.querySelector('#spSite').value.trim()||null,contact:document.querySelector('#spContact').value.trim()||null};const answer=await askConfirm(id?'Confirma ALTERAR este patrocinador?':'Confirma SALVAR este patrocinador?');if(!answer)return;const res=id?await supabase.from('sponsors').update(row).eq('id',id):await supabase.from('sponsors').insert(row);if(res.error)return toast(res.error.message,'error');document.querySelector('#sponsorModal')?.remove();await load();toast(id?'Patrocinador alterado com sucesso.':'Patrocinador salvo com sucesso.');}
 async function deleteSponsor(id){if(!(await askConfirm('Excluir este patrocinador?')))return;const {error}=await supabase.from('sponsors').delete().eq('id',id);if(error)return toast(error.message,'error');await load();}
 function mediaModal(){document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="mediaModal"><div class="modalbox"><button class="close" data-close>×</button><div class="eyebrow">BIBLIOTECA</div><h2>Adicionar foto ou arquivo</h2><input id="mdTitle" placeholder="Título"><select id="mdCategory"><option value="foto">Foto</option><option value="video">Vídeo</option><option value="arquivo">Arquivo</option><option value="documento">Documento</option></select><input id="mdFile" type="file" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"><input id="mdDesc" placeholder="Descrição"><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-media-save>Enviar</button></div></div></div>`)}
-async function saveMedia(){const file=document.querySelector('#mdFile')?.files?.[0];const title=document.querySelector('#mdTitle').value.trim()||file?.name;if(!file||!title)return toast('Escolha um arquivo e informe o título.','error');const path=`${state.competition.id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;const up=await supabase.storage.from('ouro-prata-arquivos').upload(path,file,{upsert:false});if(up.error)return toast(up.error.message,'error');const pub=supabase.storage.from('ouro-prata-arquivos').getPublicUrl(path).data.publicUrl;const ins=await supabase.from('media_files').insert({competition_id:state.competition.id,title,category:document.querySelector('#mdCategory').value,file_url:pub,storage_path:path,mime_type:file.type||null,description:document.querySelector('#mdDesc').value.trim()||null});if(ins.error)return toast(ins.error.message,'error');document.querySelector('#mediaModal')?.remove();await load();toast('Arquivo enviado.');}
+async function uploadMediaRequest({file,title,category,description='',uploaderName='',status='Pendente',official=false}){if(!file||!title)return toast('Selecione um arquivo e informe o título.','error');const max=200*1024*1024;if(file.size>max)return toast('O arquivo excede o limite de 200 MB.','error');if(!state.competition?.id)return toast('Selecione um campeonato antes de enviar.','error');if(!official){try{const form=new FormData();form.append('file',file,file.name);form.append('competition_id',state.competition.id);form.append('title',title);form.append('category',category);form.append('description',description||'');form.append('uploader_name',uploaderName||'');const response=await fetch(`${SUPABASE_URL}/functions/v1/public-media-upload`,{method:'POST',headers:{apikey:SUPABASE_KEY},body:form});let result={};try{result=await response.json()}catch{}if(!response.ok||!result.ok)return toast(`Falha no envio: ${result.error||`HTTP ${response.status}`}`,'error');await load();toast('Material enviado para aprovação do administrador.','ok');return true}catch(err){return toast(`Falha ao conectar ao serviço seguro de envio: ${err?.message||err}`,'error')}}const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');const path=`${state.competition.id}/media/${Date.now()}-${crypto.randomUUID()}-${safeName}`;const up=await supabase.storage.from('ouro-prata-arquivos').upload(path,file,{upsert:false});if(up.error)return toast(`Falha no envio do arquivo: ${up.error.message}`,'error');const pub=supabase.storage.from('ouro-prata-arquivos').getPublicUrl(path).data.publicUrl;const row={competition_id:state.competition.id,title,category,file_url:pub,storage_path:path,mime_type:file.type||null,description:description||null,status:'Aprovado',uploader_name:uploaderName||null,approved_by:state.session?.user?.id||null,approved_at:new Date().toISOString()};const ins=await supabase.from('media_files').insert(row);if(ins.error){await supabase.storage.from('ouro-prata-arquivos').remove([path]);return toast(`Falha ao registrar no banco: ${ins.error.message}`,'error')}return true}
+async function saveMedia(){const file=document.querySelector('#mdFile')?.files?.[0];const title=document.querySelector('#mdTitle')?.value.trim()||file?.name;const ok=await uploadMediaRequest({file,title,category:document.querySelector('#mdCategory').value,description:document.querySelector('#mdDesc').value.trim(),status:'Aprovado',official:true});if(!ok)return;document.querySelector('#mediaModal')?.remove();await load();toast('Material oficial publicado.','ok')}
+async function submitPublicMedia(){const input=document.querySelector('#publicMediaFile');const files=[...(input?.files||[])];if(!files.length)return toast('Selecione um ou mais arquivos para enviar.','error');if(files.length>30)return toast('Selecione no máximo 30 arquivos por envio.','error');const title=document.querySelector('#publicMediaTitle')?.value.trim()||files[0]?.name;const category=document.querySelector('#publicMediaCategory')?.value||'arquivo';const description=document.querySelector('#publicMediaDesc')?.value.trim()||'';const uploaderName=document.querySelector('#publicMediaName')?.value.trim()||'';if(files.some(f=>f.size>200*1024*1024))return toast('Cada arquivo deve ter no máximo 200 MB.','error');if(category==='foto'&&files.some(f=>!f.type.startsWith('image/')))return toast('Na categoria Foto, selecione somente imagens.','error');if(category==='video'&&files.some(f=>!f.type.startsWith('video/')))return toast('Na categoria Vídeo, selecione somente vídeos.','error');try{const form=new FormData();files.forEach(file=>form.append('files',file,file.name));form.append('competition_id',state.competition?.id||'');form.append('title',title);form.append('category',category);form.append('description',description);form.append('uploader_name',uploaderName);const response=await fetch(`${SUPABASE_URL}/functions/v1/public-media-upload`,{method:'POST',headers:{apikey:SUPABASE_KEY},body:form});let result={};try{result=await response.json()}catch{}if(!response.ok||!result.ok)return toast(`Falha no envio: ${result.error||`HTTP ${response.status}`}`,'error');await load();render();toast(`${result.count||files.length} arquivo(s) enviado(s). Ficará(ão) disponível(is) após aprovação do administrador.`,'ok')}catch(err){toast(`Falha ao conectar ao serviço seguro de envio: ${err?.message||err}`,'error')}}
+async function moderateMedia(id,approve){if(!canOperate())return toast('Somente administrador ou equipe autorizada pode aprovar materiais.','error');const item=state.media.find(x=>String(x.id)===String(id));if(!item)return toast('Material não encontrado.','error');if(!approve&&!await askConfirm('Recusar e excluir este material enviado?'))return;const update=approve?{status:'Aprovado',approved_by:state.session?.user?.id||null,approved_at:new Date().toISOString()}:{status:'Recusado',approved_by:state.session?.user?.id||null,approved_at:new Date().toISOString()};const res=await supabase.from('media_files').update(update).eq('id',id).eq('competition_id',state.competition.id);if(res.error)return toast(`Não foi possível atualizar: ${res.error.message}`,'error');if(!approve&&item.storage_path)await supabase.storage.from('ouro-prata-arquivos').remove([item.storage_path]);if(!approve){const del=await supabase.from('media_files').delete().eq('id',id);if(del.error)return toast(del.error.message,'error')}await load();toast(approve?'Material aprovado e publicado.':'Material recusado.','ok')}
 async function deleteMedia(id){const x=state.media.find(m=>m.id===id);if(!(await askConfirm('Excluir este arquivo?')))return;if(x?.storage_path)await supabase.storage.from('ouro-prata-arquivos').remove([x.storage_path]);const {error}=await supabase.from('media_files').delete().eq('id',id);if(error)return toast(error.message,'error');await load();}
 function crudModal(type,id=null){
   if(!canOperate()) return;
@@ -1061,7 +1725,7 @@ function crudModal(type,id=null){
   if(type==='team') body=`${common}<h2>${current?'Alterar time':'Novo time'}</h2><input id="fName" value="${val('name')}" placeholder="Nome do time" required><input id="fCountry" value="${val('country')}" placeholder="País / seleção"><select id="fGroup"><option value="">Sem grupo</option>${state.groups.slice().sort((a,b)=>a.position-b.position).map(g=>`<option value="${g.id}" ${current?.group_id===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="team" data-id="${id||''}">💾 Salvar</button></div>`;
   if(type==='player') body=`${common}<h2>${current?'Alterar atleta':'Novo atleta'}</h2>${current?`<input value="Nº de cadastro: ${esc(current.registration_number??'—')}" readonly title="Número gerado automaticamente e não pode ser alterado.">`:'<input value="Nº de cadastro: automático" readonly title="O número será gerado automaticamente ao salvar.">'}<input id="fFullName" value="${val('full_name')||val('name')}" placeholder="Nome completo" required><input id="fNickname" value="${val('nickname')}" placeholder="Apelido"><input id="fBirthDate" type="date" value="${val('birth_date')}"><select id="fTeam">${state.teams.map(t=>`<option value="${t.id}" ${current?.team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fCategory"><option value="">Categoria</option><option value="ouro" ${current?.category==='ouro'?'selected':''}>Ouro</option><option value="prata" ${current?.category==='prata'?'selected':''}>Prata</option><option value="diamante" ${current?.category==='diamante'?'selected':''}>Diamante</option></select><select id="fPosition"><option value="">Posição</option>${['Goleiro','Lateral Direito','Lateral Esquerdo','Zagueiro','Meio-Campo','Atacante'].map(x=>`<option ${current?.position===x?'selected':''}>${x}</option>`).join('')}</select><input id="fNumber" type="number" min="1" max="99" value="${current?.shirt_number??''}" placeholder="Número"><div class="file-field"><label>Foto do atleta</label><input id="fPhotoFile" type="file" accept="image/*"><small class="muted">Selecione um arquivo de foto. Não é necessário informar URL.</small>${current?.photo_url?`<img class="player-photo-preview" src="${esc(current.photo_url)}" alt="Foto atual">`:''}</div><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="player" data-id="${id||''}">💾 Salvar</button></div>`;
   if(type==='referee') body=`${common}<h2>${current?'Alterar árbitro':'Novo árbitro'}</h2><input id="fName" value="${val('name')}" placeholder="Nome do árbitro" required><input id="fReg" value="${val('registration')}" placeholder="Registro"><input id="fPhone" value="${val('phone')}" placeholder="Telefone"><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="referee" data-id="${id||''}">💾 Salvar</button></div>`;
-  if(type==='match') { const isKnockout=!!current?.phase_type&&current.phase_type!=='classificatoria'; const home=current?.home_team_id?teamName(current.home_team_id):(current?.home_source||'A definir'); const away=current?.away_team_id?teamName(current.away_team_id):(current?.away_source||'A definir'); body=isKnockout?`${common}<h2>Alterar data e horário</h2><div class="notice"><b>${esc(home)} × ${esc(away)}</b><br><small class="muted">Nas fases seguintes, somente a data e o horário da partida podem ser alterados.</small></div><label>Data e horário<input id="fDate" type="datetime-local" value="${current?.scheduled_at?new Date(current.scheduled_at).toISOString().slice(0,16):''}"></label><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="match" data-id="${id||''}">💾 Salvar</button></div>`:`${common}<h2>${current?'Alterar jogo':'Novo jogo'}</h2><select id="fHome">${state.teams.map(t=>`<option value="${t.id}" ${current?.home_team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fAway">${state.teams.map(t=>`<option value="${t.id}" ${current?.away_team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fMatchGroup"><option value="">Sem grupo</option>${state.groups.slice().sort((a,b)=>a.position-b.position).map(g=>`<option value="${g.id}" ${current?.group_id===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select><select id="fRef"><option value="">Árbitro</option>${state.referees.map(r=>`<option value="${r.id}" ${current?.referee_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fAssistant1"><option value="">Assistente 1</option>${state.referees.map(r=>`<option value="${r.id}" ${current?.assistant_1_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fAssistant2"><option value="">Assistente 2</option>${state.referees.map(r=>`<option value="${r.id}" ${current?.assistant_2_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fFourth"><option value="">Mesário</option>${state.referees.map(r=>`<option value="${r.id}" ${current?.fourth_official_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><input id="fDate" type="datetime-local" value="${current?.scheduled_at?new Date(current.scheduled_at).toISOString().slice(0,16):''}"><input id="fField" value="${val('field_name')}" placeholder="Campo"><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="match" data-id="${id||''}">💾 Salvar</button></div>`; }
+  if(type==='match') { const isKnockout=!!current?.phase_type&&current.phase_type!=='classificatoria'; const home=current?.home_team_id?teamName(current.home_team_id):(current?.home_source||'A definir'); const away=current?.away_team_id?teamName(current.away_team_id):(current?.away_source||'A definir'); const refereeOptions=state.referees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'})).map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join(''); const crewSelect=(idField,label,value)=>`<label>${label}<select id="${idField}"><option value="">${label}</option>${state.referees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'})).map(r=>`<option value="${r.id}" ${value===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select></label>`; body=isKnockout?`${common}<h2>Alterar partida — fase seguinte</h2><div class="notice"><b>${esc(home)} × ${esc(away)}</b><br><small class="muted">É possível alterar data, horário, árbitro, assistentes, mesário e campo. Os confrontos e as equipes permanecem vinculados à fase.</small></div><label>Data e horário<input id="fDate" type="datetime-local" value="${current?.scheduled_at?new Date(current.scheduled_at).toISOString().slice(0,16):''}"></label>${crewSelect('fRef','Árbitro',current?.referee_id)}${crewSelect('fAssistant1','Assistente 1',current?.assistant_1_id)}${crewSelect('fAssistant2','Assistente 2',current?.assistant_2_id)}${crewSelect('fFourth','Mesário',current?.fourth_official_id)}<label>Campo<input id="fField" value="${val('field_name')}" placeholder="Campo"></label><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="match" data-id="${id||''}">💾 Salvar</button></div>`:`${common}<h2>${current?'Alterar jogo':'Novo jogo'}</h2><select id="fHome">${state.teams.map(t=>`<option value="${t.id}" ${current?.home_team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fAway">${state.teams.map(t=>`<option value="${t.id}" ${current?.away_team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fMatchGroup"><option value="">Sem grupo</option>${state.groups.slice().sort((a,b)=>a.position-b.position).map(g=>`<option value="${g.id}" ${current?.group_id===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select><select id="fRef"><option value="">Árbitro</option>${state.referees.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"pt-BR",{sensitivity:"base"})).map(r=>`<option value="${r.id}" ${current?.referee_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fAssistant1"><option value="">Assistente 1</option>${state.referees.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"pt-BR",{sensitivity:"base"})).map(r=>`<option value="${r.id}" ${current?.assistant_1_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fAssistant2"><option value="">Assistente 2</option>${state.referees.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"pt-BR",{sensitivity:"base"})).map(r=>`<option value="${r.id}" ${current?.assistant_2_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fFourth"><option value="">Mesário</option>${state.referees.map(r=>`<option value="${r.id}" ${current?.fourth_official_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><input id="fDate" type="datetime-local" value="${current?.scheduled_at?new Date(current.scheduled_at).toISOString().slice(0,16):''}"><input id="fField" value="${val('field_name')}" placeholder="Campo"><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="match" data-id="${id||''}">💾 Salvar</button></div>`; }
   document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="crudModal"><div class="modalbox">${body}</div></div>`);
   const modal=document.querySelector('#crudModal');
   modal?.querySelectorAll('[data-close]').forEach(btn=>btn.addEventListener('click',()=>modal.remove()));
@@ -1074,13 +1738,30 @@ async function saveCrud(type,id=''){
   if(type==='team') row={competition_id:state.competition.id,name:document.querySelector('#fName').value.trim(),country:document.querySelector('#fCountry').value.trim()||null,group_id:document.querySelector('#fGroup').value||null};
   if(type==='player'){const existing=id?state.players.find(x=>x.id===id):null;const full=document.querySelector('#fFullName').value.trim();row={team_id:document.querySelector('#fTeam').value,name:full,full_name:full,nickname:document.querySelector('#fNickname').value.trim()||null,birth_date:document.querySelector('#fBirthDate').value||null,category:document.querySelector('#fCategory').value||null,shirt_number:Number(document.querySelector('#fNumber').value)||null,position:document.querySelector('#fPosition').value||null};const photo=document.querySelector('#fPhotoFile')?.files?.[0];if(photo){const target=id||crypto.randomUUID();const path=`${state.competition.id}/players/${target}-${Date.now()}-${photo.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;const up=await supabase.storage.from('ouro-prata-arquivos').upload(path,photo,{upsert:true});if(up.error)return toast(up.error.message,'error');row.photo_path=path;row.photo_url=supabase.storage.from('ouro-prata-arquivos').getPublicUrl(path).data.publicUrl;}else if(existing){row.photo_url=existing.photo_url||null;row.photo_path=existing.photo_path||null;}}
   if(type==='referee') row={name:document.querySelector('#fName').value.trim(),registration:document.querySelector('#fReg').value.trim()||null,phone:document.querySelector('#fPhone').value.trim()||null};
-  if(type==='match'){const existing=id?state.matches.find(x=>x.id===id):null;const dt=document.querySelector('#fDate')?.value||'';if(existing?.phase_type&&existing.phase_type!=='classificatoria'){row={scheduled_at:dt?new Date(dt).toISOString():null};}else{const h=document.querySelector('#fHome').value,a=document.querySelector('#fAway').value;if(h===a)return toast('O mandante e o visitante devem ser diferentes.','error');row={competition_id:state.competition.id,group_id:document.querySelector('#fMatchGroup').value||null,home_team_id:h,away_team_id:a,referee_id:document.querySelector('#fRef').value||null,assistant_1_id:document.querySelector('#fAssistant1').value||null,assistant_2_id:document.querySelector('#fAssistant2').value||null,fourth_official_id:document.querySelector('#fFourth').value||null,scheduled_at:dt?new Date(dt).toISOString():null,field_name:document.querySelector('#fField').value.trim()||null};}}
+  if(type==='match'){const existing=id?state.matches.find(x=>x.id===id):null;const dt=document.querySelector('#fDate')?.value||'';if(existing?.phase_type&&existing.phase_type!=='classificatoria'){row={scheduled_at:dt?new Date(dt).toISOString():null,referee_id:document.querySelector('#fRef')?.value||null,assistant_1_id:document.querySelector('#fAssistant1')?.value||null,assistant_2_id:document.querySelector('#fAssistant2')?.value||null,fourth_official_id:document.querySelector('#fFourth')?.value||null,field_name:document.querySelector('#fField')?.value.trim()||null};}else{const h=document.querySelector('#fHome').value,a=document.querySelector('#fAway').value;if(h===a)return toast('O mandante e o visitante devem ser diferentes.','error');row={competition_id:state.competition.id,group_id:document.querySelector('#fMatchGroup').value||null,home_team_id:h,away_team_id:a,referee_id:document.querySelector('#fRef').value||null,assistant_1_id:document.querySelector('#fAssistant1').value||null,assistant_2_id:document.querySelector('#fAssistant2').value||null,fourth_official_id:document.querySelector('#fFourth').value||null,scheduled_at:dt?new Date(dt).toISOString():null,field_name:document.querySelector('#fField').value.trim()||null};}}
   if(!row.name && ['team','player','referee'].includes(type))return toast('Informe o nome.','error');
   const table={team:'teams',player:'players',referee:'referees',match:'matches'}[type];
   const answer=await askConfirm(id?'Confirma ALTERAR este cadastro?':'Confirma SALVAR este cadastro?'); if(!answer)return;
   const result=id?await supabase.from(table).update(row).eq('id',id):await supabase.from(table).insert(row);
   if(result.error)return toast(result.error.message,'error');
   document.querySelector('#crudModal')?.remove();toast(id?'Cadastro alterado com sucesso.':'Cadastro salvo com sucesso.');await load();
+}
+async function deleteMatch(id){
+  if(!isAdmin())return toast('Somente o Administrador pode excluir jogos.','error');
+  const match=state.matches.find(m=>String(m.id)===String(id));
+  if(!match)return toast('Jogo não encontrado. Atualize a página e tente novamente.','error');
+  const home=match.home_team_id?teamName(match.home_team_id):(match.home_source||'A definir');
+  const away=match.away_team_id?teamName(match.away_team_id):(match.away_source||'A definir');
+  if(!await askConfirm(`Confirma EXCLUIR o jogo ${home} × ${away}? Serão excluídos também os eventos, escalações e votos vinculados. Esta ação não pode ser desfeita.`))return;
+  for(const table of ['match_events','match_lineups','match_votes']){
+    const child=await supabase.from(table).delete().eq('match_id',id);
+    if(child.error)return toast(`Não foi possível excluir dados vinculados (${table}): ${child.error.message}`,'error');
+  }
+  const {error}=await supabase.from('matches').delete().eq('id',id).eq('competition_id',String(state.competition.id));
+  if(error)return toast(`Não foi possível excluir o jogo: ${error.message}`,'error');
+  if(String(state.selectedMatch?.id)===String(id)){state.selectedMatch=null;state.events=[];state.lineups=[];}
+  await load();
+  toast('Jogo e dados vinculados excluídos com sucesso.','ok');
 }
 async function deleteCrud(type,id){
   if(!canOperate())return;
@@ -1099,10 +1780,25 @@ function startTicker(){stopTicker();state.timerInterval=setInterval(()=>{const e
 function stopTicker(){if(state.timerInterval)clearInterval(state.timerInterval);state.timerInterval=null}
 
 function ensureSumulaStyles(){if(document.getElementById('sumulaStyles'))return;const s=document.createElement('style');s.id='sumulaStyles';s.textContent=`
-.sumula-header{display:flex;align-items:center;gap:18px;border-bottom:3px solid #08643f;padding:12px 0 16px;margin-bottom:16px}.sumula-header img{width:82px;height:82px;object-fit:contain}.sumula-header h2,.sumula-header h3{margin:2px 0}.sumula-match{text-align:center;padding:14px;border:1px solid #ddd;border-radius:12px}.sumula-match>div{display:flex;justify-content:center;align-items:center;gap:28px;font-size:20px}.sumula-match strong{font-size:28px}.sumula-officials{margin:14px 0;padding:10px;border:1px solid #ddd;border-radius:10px}.sumula-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.sumula-grid table,.sumula-print>table{width:100%;border-collapse:collapse}.sumula-grid th,.sumula-grid td,.sumula-print>table th,.sumula-print>table td{border:1px solid #ddd;padding:6px;text-align:left}.sumula-signatures{display:flex;justify-content:space-around;text-align:center;margin-top:38px;gap:40px}.sumula-selector{margin-bottom:16px}.sumula-selector select{display:block;width:100%;max-width:700px;padding:10px;border:1px solid #bbb;border-radius:8px}.no-print{margin-top:22px}.event-half-selector{display:flex;gap:7px;margin:7px 0 8px}.event-half-selector .smallbtn{min-width:105px}.event-half-group{margin-bottom:8px}.event-half-title{padding:5px 8px;background:#edf5f1;color:#15553f;font-weight:900;border-radius:7px;margin-bottom:5px}.event-edit-inline{display:flex;flex-wrap:wrap;gap:6px}.event-edit-inline input{width:70px}.event-edit-inline select{min-width:110px}.report-voting-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#48675c;font-size:12px}.report-voting-table th:nth-child(1),.report-voting-table td:nth-child(1){width:5%;text-align:center}.report-voting-table th:nth-child(5),.report-voting-table td:nth-child(5),.report-voting-table th:nth-child(6),.report-voting-table td:nth-child(6){text-align:center;white-space:nowrap}.report-voting-table th,.report-voting-table td{padding:6px 8px}@media print{.sumula-print .no-print,.sumula-selector,.report-buttons,.app-header,.sidebar{display:none!important}.sumula-print{box-shadow:none!important;border:0!important}.sumula-grid{grid-template-columns:1fr 1fr}}
+.sumula-header{display:flex;align-items:center;gap:18px;border-bottom:3px solid #08643f;padding:12px 0 16px;margin-bottom:16px}.sumula-header img{width:82px;height:82px;object-fit:contain}.sumula-header h2,.sumula-header h3{margin:2px 0}.sumula-match{text-align:center;padding:14px;border:1px solid #ddd;border-radius:12px}.sumula-match>div{display:flex;justify-content:center;align-items:center;gap:28px;font-size:20px}.sumula-match strong{font-size:28px}.sumula-officials{margin:14px 0;padding:10px;border:1px solid #ddd;border-radius:10px}.sumula-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.sumula-grid table,.sumula-print>table{width:100%;border-collapse:collapse}.sumula-grid th,.sumula-grid td,.sumula-print>table th,.sumula-print>table td{border:1px solid #ddd;padding:6px;text-align:left}.sumula-signatures{display:flex;justify-content:space-around;text-align:center;margin-top:38px;gap:40px}.sumula-selector{margin-bottom:16px}.sumula-selector select{display:block;width:100%;max-width:700px;padding:10px;border:1px solid #bbb;border-radius:8px}.no-print{margin-top:22px}.event-half-selector{display:flex;gap:7px;margin:7px 0 8px}.event-half-selector .smallbtn{min-width:105px}.event-half-group{margin-bottom:8px}.event-half-title{padding:5px 8px;background:#edf5f1;color:#15553f;font-weight:900;border-radius:7px;margin-bottom:5px}.event-edit-inline{display:flex;flex-wrap:wrap;gap:6px}.event-edit-inline input{width:70px}.event-edit-inline select{min-width:110px}.report-games-wrap{width:100%;overflow-x:auto!important}.report-games-table{width:100%;min-width:760px;table-layout:fixed;border-collapse:collapse}.report-games-table th,.report-games-table td{vertical-align:middle}.report-games-table th:nth-child(1),.report-games-table td:nth-child(1){width:15%}.report-games-table th:nth-child(2),.report-games-table td:nth-child(2){width:14%;white-space:nowrap}.report-games-table th:nth-child(3),.report-games-table td:nth-child(3){width:20%}.report-games-table th:nth-child(4),.report-games-table td:nth-child(4){width:20%}.report-games-table th:nth-child(5),.report-games-table td:nth-child(5){width:12%;text-align:center;white-space:nowrap}.report-games-table th:nth-child(6),.report-games-table td:nth-child(6){width:19%;white-space:nowrap}.report-games-table .report-games-team{white-space:nowrap}.report-games-table tbody tr{height:46px}.report-games-table .report-games-match{white-space:nowrap}.report-games-table .report-games-match span{display:inline-block;margin:0 5px;font-weight:700}@media(max-width:700px){.report-games-wrap{overflow-x:auto!important}.report-games-table{min-width:680px}.report-games-table th,.report-games-table td{font-size:11px;padding:7px 6px}.report-games-table tbody tr{height:42px}}@media(min-width:701px){.report-games-table th,.report-games-table td{padding:9px 10px}.report-games-table tbody tr:nth-child(even){background:#fafcfb}}.report-voting-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#48675c;font-size:12px}.report-voting-table th:nth-child(1),.report-voting-table td:nth-child(1){width:5%;text-align:center}.report-voting-table th:nth-child(5),.report-voting-table td:nth-child(5),.report-voting-table th:nth-child(6),.report-voting-table td:nth-child(6){text-align:center;white-space:nowrap}.report-voting-table th,.report-voting-table td{padding:6px 8px}@media print{.sumula-print .no-print,.sumula-selector,.report-buttons,.app-header,.sidebar{display:none!important}.sumula-print{box-shadow:none!important;border:0!important}.sumula-grid{grid-template-columns:1fr 1fr}}
 `;document.head.appendChild(s)}
-function ensureCustomStyles(){if(document.querySelector('#ouroCustomStyles'))return;document.head.insertAdjacentHTML('beforeend',`<style id="ouroCustomStyles">.voting-admin-actions{display:flex;gap:8px;flex-wrap:wrap}.public-voting-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}.public-vote-card{min-width:0;display:flex;flex-direction:column;height:100%}.public-vote-search{display:flex;align-items:center;gap:7px;margin:10px 0;padding:6px 9px;border:1px solid #cbdad3;border-radius:10px;background:#fff}.public-vote-search:focus-within{border-color:#0b754d;box-shadow:0 0 0 2px #0b754d1c}.public-vote-search-icon{font-size:18px;flex:0 0 auto}.public-vote-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;font-size:14px}.public-vote-search-clear{border:0;background:transparent;color:#6c7e76;font-size:20px;line-height:1;cursor:pointer;padding:2px 4px}.public-vote-search-empty{margin:4px 0 8px}.public-vote-option[data-search-hidden="1"]{display:none!important}.public-vote-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}.public-vote-option{width:100%;min-width:0;min-height:82px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;text-align:left}.public-vote-player{min-width:0;flex:1;display:flex;align-items:center;gap:9px}.public-vote-player>img,.public-vote-player>.team-flag{width:32px;height:24px;object-fit:cover;flex:0 0 auto}.public-vote-player>span{min-width:0;display:flex;flex-direction:column;gap:3px}.public-vote-player b,.public-vote-player small{overflow-wrap:anywhere}.public-vote-option>strong{width:42px;min-width:42px;text-align:center;font-size:18px}.public-vote-option.selected{outline:2px solid #0b754d}.public-vote-status{display:block;margin-top:auto;padding-top:10px}@media(max-width:760px){.public-voting-grid{grid-template-columns:1fr}.public-vote-list{grid-template-columns:1fr}}.match-goals{display:flex;align-items:center;justify-content:center;gap:18px;margin:12px 0 8px}.goal-team{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:120px}.goal-buttons{display:flex;align-items:center;gap:5px}.goalbtn{width:34px;height:34px;border:1px solid #cbd5d1;border-radius:7px;background:#f5f8f6;font-size:20px;font-weight:700;cursor:pointer}.half-active{background:#087443!important;color:#fff!important;border-color:#087443!important}.goal-buttons strong{min-width:38px;text-align:center;font-size:25px}.goal-x{font-size:22px;font-weight:700}.officials{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}.officials span{padding:5px 9px;border-radius:8px;background:#f1f5f3;font-size:12px}.compact-playerline{display:flex;align-items:center;justify-content:space-between;gap:6px}.statusbtn{width:108px;min-width:108px;border:0;border-radius:8px;padding:7px 5px;font-size:12px;cursor:pointer}.status-titular{background:#dff3e7;color:#17633e}.status-reserva{background:#edf1ef;color:#376052}.status-nao_compareceu{background:#fde4e4;color:#8b3030}.status-suspenso{background:#e53935!important;color:#fff!important;border-color:#c62828!important}.status-option-suspenso{background:#fde4e4;color:#b71c1c;border-color:#e0a0a0}.lineup-player-row.is-suspended{background:#ffdddd!important;border:1px solid #e53935;border-radius:9px}.lineup-player-row.is-suspended .player-name-wrap b{color:#b71c1c}.status-options{display:grid;gap:10px;margin-top:15px}.status-option{padding:13px;border:1px solid #d5ded9;border-radius:10px;background:#f7faf8;text-align:left;font-size:15px;cursor:pointer}.status-option.selected{border-color:#168458;background:#e5f4ed}.phase-row{display:grid;grid-template-columns:1fr 170px auto;gap:8px;margin:8px 0}.panel-actions{display:flex;gap:8px;flex-wrap:wrap}.phase-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin:12px 0}.games-section-block{margin:16px 0;padding:12px;border:1px solid #dfe9e4;border-radius:14px;background:#fff}.games-section-block> .phase-head{margin:0 0 8px}.games-next-phases{margin-top:18px;padding-top:6px;border-top:3px solid #0b6b49}.knockout-block{background:#f8fbf9}.knockout-block+.knockout-block{margin-top:12px}.phase-card{border:1px solid #dfe9e4;border-radius:12px;padding:12px;background:#f8fbf9}.phase-card h3{margin:7px 0 3px}.phase-mini-list{margin-top:9px;display:grid;gap:5px;font-size:12px;color:#46675b}.phase-head{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px}.event-clock{display:inline-flex;align-items:center;justify-content:center;min-width:70px;height:42px;padding:0 9px;border-radius:8px;background:#0b4d37;color:white;font-weight:700;font-variant-numeric:tabular-nums}.group-box{margin-top:12px}.dashboard-stats{grid-template-columns:repeat(5,minmax(0,1fr))!important}.dashboard-stats .card{min-width:0}@media(max-width:1100px){.dashboard-stats{grid-template-columns:repeat(3,minmax(0,1fr))!important}}@media(max-width:700px){.dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr))!important}}@media(max-width:480px){.dashboard-stats{grid-template-columns:1fr!important}}.config-modal{max-width:650px}.class-tabs{display:flex;gap:8px;margin:12px 0}.class-tabs button{border:1px solid #d4ded9;background:#f4f8f6;border-radius:9px;padding:9px 14px;cursor:pointer}.class-tabs button.active{background:#0b6b49;color:#fff;border-color:#0b6b49}.avatar-sm{width:34px;height:34px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-right:8px}.player-photo-preview{display:block;width:80px;height:80px;object-fit:cover;border-radius:10px;margin-top:8px}.file-field{display:flex;flex-direction:column;gap:5px}.video-grid video{width:100%;max-height:220px;border-radius:10px}.eventform{grid-template-columns:repeat(3,minmax(0,1fr))}.subform{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center}.event-clock-box{grid-column:1/-1;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.eventform>.primary{grid-column:1/-1}.controlbar{flex-wrap:wrap}.controlbar button{white-space:nowrap}.eventform{gap:6px}.event-clock-box{padding:5px 0}.subform{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto;min-height:48px}.sub-clock-inline{display:flex;align-items:center;gap:5px}.sub-clock-inline .event-clock{min-width:62px;height:34px;font-size:12px}.subform .smallbtn{white-space:nowrap}.app-logo{width:54px!important;height:54px!important;object-fit:contain!important}.eventpanel{border-radius:16px!important;overflow:hidden}.eventpanel .panelhead{background:linear-gradient(90deg,#075d3e,#0b754d);color:#fff;padding:14px 16px;margin:-1px -1px 14px}.eventpanel .panelhead .muted{color:#d8eee5}.eventpanel .panelhead .tag{background:#fff;color:#075d3e}.event-section{background:#f7faf8;border:1px solid #e0e9e4;border-radius:12px;padding:12px;margin:10px 0}.event-section>label{display:block;font-weight:800;color:#24483b;margin-bottom:8px}.event-clock-layout{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center}.event-adjust-group,.event-timer-actions{display:flex;gap:6px;flex-wrap:wrap}.event-adjust-group .smallbtn,.event-timer-actions .smallbtn{min-height:38px}.event-clock{min-width:86px!important;height:46px!important;font-size:21px!important}.event-type-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.event-type-btn{min-height:78px;border:1px solid #d5e0da;border-radius:10px;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;cursor:pointer;font-size:12px}.event-type-btn span{font-size:25px}.event-type-btn.selected{background:#087447;color:#fff;border-color:#087447;box-shadow:0 2px 8px #075d3e2b}.event-type-hidden{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}.event-fields-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.event-fields-grid>div>small,.substitution-grid small{display:block;font-weight:700;color:#557268;margin:0 0 4px}.substitution-grid{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:10px}.event-form-actions{display:flex;gap:8px;margin-top:12px}.event-save-btn{flex:1}.eventpanel-locked{opacity:.96}.event-locked-notice{border-color:#e8c7c7;background:#fff3f3;color:#8b3030}.timeline{border-radius:16px;overflow:hidden}.timeline>h3{background:linear-gradient(90deg,#075d3e,#0b754d);color:#fff;padding:14px 16px;margin:0}.sheet-content-stack{display:flex;flex-direction:column;gap:16px;width:100%;min-width:0}.match-events-below{width:100%;min-width:0;border:1px solid #dfe9e4;background:#fff}.match-events-below .panelhead{padding:12px 16px;margin:0;background:linear-gradient(90deg,#075d3e,#0b754d);color:#fff}.match-events-below .panelhead .tag{background:#fff;color:#075d3e}.match-events-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px}.team-events-column{min-width:0;border:1px solid #dfe9e4;border-radius:12px;overflow:hidden;background:#fff}.team-events-head{padding:10px 12px;background:#f0f7f3;color:#14583f;font-size:15px;border-bottom:1px solid #dfe9e4}.team-events-empty{padding:20px!important;text-align:center}.team-events-column .eventrow{border-bottom:1px solid #edf2ef}.team-events-column .eventrow:last-child{border-bottom:0}.team-events-column .event-actions{flex-wrap:wrap}.team-events-column .event-actions>.muted{white-space:nowrap}.lineuppanel{width:100%;min-width:0}.lineuppanel .lineupteam{min-width:0}.lineuppanel .playerline{min-width:0}.lineuppanel .playerline>span{min-width:0;overflow-wrap:anywhere}.eventrow{padding:12px 14px!important}.event-actions{gap:5px!important}.event-actions .smallbtn{min-height:34px}@media(max-width:1000px){.match-columns{grid-template-columns:repeat(2,minmax(0,1fr))}.live-sheet .sheet-head{grid-template-columns:1fr}.hero{grid-template-columns:1fr!important}.hero-score{min-height:80px!important}.lineup-columns{grid-template-columns:1fr}}@media(max-width:600px){.match-columns{grid-template-columns:1fr}.match-col-teams{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}.match-col-actions .smallbtn{min-width:0}.media-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.media-card .media-thumb,.media-card video{height:90px!important}.hero{padding:14px!important}}@media(max-width:900px){.event-type-grid{grid-template-columns:repeat(3,1fr)}.event-clock-layout{grid-template-columns:1fr}.event-fields-grid{grid-template-columns:1fr}.substitution-grid{grid-column:auto;grid-template-columns:1fr}.event-timer-actions{justify-content:center}}@media(max-width:560px){.event-type-grid{grid-template-columns:repeat(2,1fr)}.app-logo{width:46px!important;height:46px!important}}.reports-page{background:transparent;border:0;border-radius:0;padding:0;box-shadow:none;width:100%;max-width:none}.report-preview{width:100%;max-width:none}.match-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.match-column-card{border:1px solid #dce8e2;border-radius:14px;background:#fff;padding:13px;box-shadow:0 3px 12px rgba(10,72,48,.06);min-width:0}.match-column-card.is-live{border-color:#1b8d62;box-shadow:0 0 0 2px rgba(27,141,98,.08)}.match-col-head{display:flex;justify-content:space-between;align-items:center;gap:7px;margin-bottom:10px}.match-col-date{font-size:12px;color:#61776e;margin-bottom:12px}.match-col-teams{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;text-align:center}.match-col-teams>div{min-width:0;overflow-wrap:anywhere}.match-col-teams>strong{font-size:20px;white-space:nowrap}.match-col-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.match-col-actions .smallbtn{flex:1;min-width:110px}.live-sheet .sheet-head{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:18px;align-items:center}.lineup-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}.media-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))!important;gap:10px!important}.media-card{padding:9px!important;border-radius:12px!important}.media-card .media-thumb{width:100%!important;height:105px!important;object-fit:cover!important;border-radius:8px!important;display:block!important;margin-bottom:8px!important}.media-card video{width:100%!important;height:105px!important;object-fit:cover!important;border-radius:8px!important}.media-card b,.media-card small{display:block;overflow-wrap:anywhere}.dashboard-stats .card{border-radius:14px!important;padding:14px!important}.dashboard-stats{gap:10px!important}.hero{display:grid!important;grid-template-columns:minmax(0,1fr) 180px!important;gap:18px!important;align-items:center!important}.hero-score{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;min-height:100px!important;border:1px solid #dce8e2!important;border-radius:14px!important;background:#f7fbf9!important}.hero-score small{margin-top:4px}.panelhead{gap:14px}.games-section-block{box-shadow:0 3px 12px rgba(10,72,48,.04)}.sponsor-card img{max-width:120px!important;max-height:80px!important;width:auto!important;height:auto!important;object-fit:contain!important;display:block;margin:0 auto 8px}.report-brand{display:flex;align-items:center;gap:16px;padding:6px 4px 14px;border-bottom:3px solid #0b6b49}.report-brand img{width:92px;height:92px;object-fit:contain}.report-brand-kicker{font-size:11px;font-weight:900;letter-spacing:.12em;color:#6b7d75}.report-brand h2{margin:4px 0;font-size:24px;color:#124c39}.report-brand p{margin:0;color:#6b7d75}.report-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 18px}.report-tabs button{border:1px solid #d3e0da;background:#f6faf8;color:#194d3b;border-radius:9px;padding:9px 13px;font-weight:700;cursor:pointer}.report-tabs button.active{background:#0b6b49;color:#fff;border-color:#0b6b49}.report-title-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.report-title-row h2{margin:0;color:#173f32}.report-filter-help{margin:0 0 10px;padding:8px 10px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#557268;font-size:11px}.athlete-report-tools{display:none!important}.athlete-report-filters,.athlete-report-sort{display:none!important}.report-team-title{margin:14px 0 7px;color:#15553f}.report-athlete-table,.report-compact-table{width:100%;border-collapse:collapse}.report-athlete-table th,.report-athlete-table td,.report-compact-table th,.report-compact-table td{padding:5px 7px;border-bottom:1px solid #e4ece8;text-align:left;line-height:1.15}.report-athlete-table .report-sortable{cursor:pointer;user-select:none;white-space:nowrap}.report-athlete-table .report-sortable:hover{background:#dfeee7}.report-sort-indicator{font-size:10px}.report-filter-row th{padding:3px 4px;background:#f7faf8}.report-col-filter{width:100%;box-sizing:border-box;border:1px solid #cad9d2;border-radius:6px;background:#fff;padding:5px 5px;font-size:10px;min-width:55px}.report-athlete-table th,.report-compact-table th{background:#edf5f1;color:#285747;font-size:11px}.report-athlete-table td,.report-compact-table td{font-size:12px}.report-athlete-table tbody tr:nth-child(even),.report-compact-table tbody tr:nth-child(even){background:#fafcfb}.report-table-block{margin-bottom:12px}.cartoes-filter-help{margin:0 0 8px;padding:8px 10px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#557268;font-size:11px}.cartoes-report-table .cartoes-sortable{cursor:pointer;user-select:none;white-space:nowrap}.cartoes-report-table .cartoes-sortable:hover{background:#dfeee7}.cartoes-sort-indicator{font-size:10px}.cartoes-filter-row th{padding:3px 4px;background:#f7faf8}.cartoes-col-filter{width:100%;box-sizing:border-box;border:1px solid #cad9d2;border-radius:6px;background:#fff;padding:5px 5px;font-size:10px;min-width:55px}.cartoes-report-table th,.cartoes-report-table td{font-size:12px}.cartoes-filter-empty td{text-align:center}.report-preview{min-width:0}.report-preview .tablewrap{overflow-x:auto}.sumula-print .report-brand{margin-bottom:10px}@media(max-width:900px){.reports-page{padding:12px}}@media(max-width:560px){.lineup-counts{gap:3px 7px;font-size:9px}.lineupteam-head{padding:9px}.lineupteam-head h4{font-size:14px}.report-brand{gap:9px}.report-brand img{width:56px;height:56px}.report-brand h2{font-size:16px}.report-brand p{font-size:11px}.report-tabs{gap:5px}.report-tabs button{padding:7px 9px;font-size:11px}.report-athlete-table th,.report-athlete-table td{padding:4px 5px;font-size:10px}.report-athlete-table{min-width:760px}.report-col-filter{font-size:9px;padding:4px 3px}}.report-voting-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#48675c;font-size:12px}.report-voting-table th:nth-child(1),.report-voting-table td:nth-child(1){width:5%;text-align:center}.report-voting-table th:nth-child(5),.report-voting-table td:nth-child(5),.report-voting-table th:nth-child(6),.report-voting-table td:nth-child(6){text-align:center;white-space:nowrap}.report-voting-table th,.report-voting-table td{padding:6px 8px}@media print{@page{size:A4 portrait;margin:4mm 4mm 5mm 4mm}html,body,#app,.layout{width:100%!important;max-width:none!important;min-width:0!important;margin:0!important;padding:0!important}.layout{display:block!important;grid-template-columns:none!important}.layout>main,main{width:100%!important;max-width:none!important;min-width:0!important;margin:0!important;padding:0!important;grid-column:1/-1!important}aside,.app-header,.report-tabs,.athlete-report-tools,.no-print{display:none!important}.reports-page{border:0;box-shadow:none;padding:0;width:100%;max-width:none}.report-brand img{width:70px;height:70px}.report-preview{width:100%;max-width:none}.report-athlete-table th,.report-athlete-table td,.report-compact-table th,.report-compact-table td{padding:2px 3px;font-size:7.5px;line-height:1.05}.report-athlete-table,.report-compact-table{width:100%;table-layout:auto}.report-athlete-table th:first-child,.report-athlete-table td:first-child{width:5%;white-space:nowrap}.report-athlete-table th:nth-child(2),.report-athlete-table td:nth-child(2){width:24%}.report-athlete-table th:nth-child(3),.report-athlete-table td:nth-child(3){width:13%}.report-athlete-table th:nth-child(4),.report-athlete-table td:nth-child(4){width:12%}.report-athlete-table th:nth-child(5),.report-athlete-table td:nth-child(5){width:13%}.report-athlete-table th:nth-child(6),.report-athlete-table td:nth-child(6){width:11%}.report-athlete-table th:nth-child(7),.report-athlete-table td:nth-child(7){width:7%}.report-athlete-table th:nth-child(8),.report-athlete-table td:nth-child(8){width:15%}.report-athlete-table .report-col-filter{font-size:7px;padding:2px;min-width:0}.report-preview{margin:0!important;padding:0!important}.reports-page{margin:0!important;padding:0!important;position:relative;left:0!important;right:0!important}.report-preview{margin-left:0!important;margin-right:0!important}.report-brand{padding:2px 0 7px;margin:0 0 6px}.report-brand img{width:52px;height:52px}.report-brand h2{font-size:15px}.report-brand p{font-size:8px}.report-title-row{margin-bottom:5px}.report-title-row h2{font-size:13px}.report-team-title{font-size:11px;margin:6px 0 3px}.report-filter-help{font-size:7px;padding:4px 5px;margin-bottom:5px}.report-tabs{display:none}.tablewrap{overflow:visible!important}.sumula-print .sumula-match{padding:7px}.sumula-print .sumula-match>div{font-size:13px;gap:12px}.sumula-print .sumula-match strong{font-size:18px}.sumula-print .sumula-officials{margin:6px 0;padding:5px;font-size:8px}.sumula-print .sumula-grid{gap:7px}.sumula-print .sumula-grid th,.sumula-print .sumula-grid td,.sumula-print>table th,.sumula-print>table td{padding:2px 3px;font-size:7.5px}.sumula-signatures{margin-top:18px;gap:15px;font-size:8px}}
-.lineup-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;width:100%;min-width:0}.lineupteam{border:1px solid #dfe9e4;border-radius:14px;overflow:hidden;background:#fff;min-width:0}.lineupteam-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:11px 13px;background:#f0f7f3;border-bottom:1px solid #dfe9e4}.lineupteam-title{min-width:0}.lineupteam-head h4{margin:0;color:#15553f;font-size:17px}.lineup-counts{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:5px;color:#557268;font-size:11px;font-weight:700}.lineup-counts span{white-space:nowrap}.lineup-counts b{color:#173f32;font-weight:900}.lineup-list{width:100%;min-width:0}.lineup-player-row{display:grid;grid-template-columns:minmax(0,1fr) 108px 38px;align-items:center;gap:7px;padding:8px 9px;border-bottom:1px solid #edf2ef;min-width:0}.lineup-player-row:last-child{border-bottom:0}.presence-control{display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer}.presence-control input{position:absolute;opacity:0;pointer-events:none}.presence-box{width:22px;height:22px;min-width:22px;border:2px solid #687b73;border-radius:4px;background:#fff;position:relative}.presence-control input:checked+.presence-box{background:#1594df;border-color:#1594df}.presence-control input:checked+.presence-box:after{content:'✓';position:absolute;color:#fff;font-size:17px;font-weight:900;left:2px;top:-2px}.player-name-wrap{min-width:0;display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}.player-name-wrap b{font-size:14px;color:#173f32;overflow-wrap:anywhere}.player-name-wrap small{font-size:10px;font-weight:800;text-transform:lowercase;color:#277255;white-space:nowrap}.is-absent .player-name-wrap b{color:#8b6f6f;text-decoration:none}.starter-toggle{width:108px;min-width:108px;border:1px solid #cbd9d2;border-radius:9px;padding:8px 7px;background:#f4f7f5;color:#41685a;font-weight:800;cursor:pointer}.starter-toggle.active{background:#5ac06a;color:#fff;border-color:#4aad59}.starter-toggle:disabled{opacity:.48;cursor:not-allowed}.verify-player-btn{width:38px!important;min-width:38px;padding:7px 4px!important}.player-data-modal{max-width:650px}.player-data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:15px 0}.player-data-grid>div{padding:10px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8}.player-data-grid small{display:block;color:#688077;font-size:10px;margin-bottom:3px}.player-data-photo{width:110px;height:110px;object-fit:cover;border-radius:12px;display:block;margin:10px auto}.sumula-print .report-title-row{border-bottom:0}.sumula-print .report-title-row h2{font-size:22px}.sumula-grid-stacked{grid-template-columns:1fr!important}.lineup-locked{opacity:.96}.starter-toggle.absent{background:#f1eeee;color:#8b6f6f;border-color:#dfcccc}.lineup-locked .verify-player-btn{opacity:1}
+function ensureCustomStyles(){if(document.querySelector('#ouroCustomStyles'))return;document.head.insertAdjacentHTML('beforeend',`<style id="ouroCustomStyles">.voting-admin-actions{display:flex;gap:8px;flex-wrap:wrap}.public-voting-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}.public-vote-card{min-width:0;display:flex;flex-direction:column;height:100%}.public-vote-search{display:flex;align-items:center;gap:7px;margin:10px 0;padding:6px 9px;border:1px solid #cbdad3;border-radius:10px;background:#fff}.public-vote-search:focus-within{border-color:#0b754d;box-shadow:0 0 0 2px #0b754d1c}.public-vote-search-icon{font-size:18px;flex:0 0 auto}.public-vote-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;font-size:14px}.public-vote-search-clear{border:0;background:transparent;color:#6c7e76;font-size:20px;line-height:1;cursor:pointer;padding:2px 4px}.public-vote-search-empty{margin:4px 0 8px}.public-vote-option[data-search-hidden="1"]{display:none!important}.public-vote-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}.public-vote-option{width:100%;min-width:0;min-height:82px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;text-align:left}.public-vote-player{min-width:0;flex:1;display:flex;align-items:center;gap:9px}.public-vote-player>img,.public-vote-player>.team-flag{width:32px;height:24px;object-fit:cover;flex:0 0 auto}.public-vote-player>span{min-width:0;display:flex;flex-direction:column;gap:3px}.public-vote-player b,.public-vote-player small{overflow-wrap:anywhere}.public-vote-option>strong{width:42px;min-width:42px;text-align:center;font-size:18px}.public-vote-option.selected{outline:2px solid #0b754d}.public-vote-status{display:block;margin-top:auto;padding-top:10px}@media(max-width:760px){.public-voting-grid{grid-template-columns:1fr}.public-vote-list{grid-template-columns:1fr}}.match-goals{display:flex;align-items:center;justify-content:center;gap:18px;margin:12px 0 8px}.goal-team{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:120px}.goal-buttons{display:flex;align-items:center;gap:5px}.goalbtn{width:34px;height:34px;border:1px solid #cbd5d1;border-radius:7px;background:#f5f8f6;font-size:20px;font-weight:700;cursor:pointer}.half-active{background:#087443!important;color:#fff!important;border-color:#087443!important}.goal-buttons strong{min-width:38px;text-align:center;font-size:25px}.goal-x{font-size:22px;font-weight:700}.officials{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}.officials span{padding:5px 9px;border-radius:8px;background:#f1f5f3;color:#173f32!important;font-size:12px;font-weight:700}.live-sheet .officials span{color:#173f32!important;background:#e7efeb!important}.compact-playerline{display:flex;align-items:center;justify-content:space-between;gap:6px}.statusbtn{width:108px;min-width:108px;border:0;border-radius:8px;padding:7px 5px;font-size:12px;cursor:pointer}.status-titular{background:#dff3e7;color:#17633e}.status-reserva{background:#edf1ef;color:#376052}.status-nao_compareceu{background:#fde4e4;color:#8b3030}.status-suspenso{background:#e53935!important;color:#fff!important;border-color:#c62828!important}.status-option-suspenso{background:#fde4e4;color:#b71c1c;border-color:#e0a0a0}.lineup-player-row.is-suspended{background:#ffdddd!important;border:1px solid #e53935;border-radius:9px}.lineup-player-row.is-suspended .player-name-wrap b{color:#b71c1c}.status-options{display:grid;gap:10px;margin-top:15px}.status-option{padding:13px;border:1px solid #d5ded9;border-radius:10px;background:#f7faf8;text-align:left;font-size:15px;cursor:pointer}.status-option.selected{border-color:#168458;background:#e5f4ed}.phase-row{display:grid;grid-template-columns:1fr 170px auto;gap:8px;margin:8px 0}.panel-actions{display:flex;gap:8px;flex-wrap:wrap}.phase-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin:12px 0}.games-section-block{margin:16px 0;padding:12px;border:1px solid #dfe9e4;border-radius:14px;background:#fff}.games-section-block> .phase-head{margin:0 0 8px}.games-next-phases{margin-top:18px;padding-top:6px;border-top:3px solid #0b6b49}.knockout-block{background:#f8fbf9}.knockout-block+.knockout-block{margin-top:12px}.phase-card{border:1px solid #dfe9e4;border-radius:12px;padding:12px;background:#f8fbf9}.phase-card h3{margin:7px 0 3px}.phase-mini-list{margin-top:9px;display:grid;gap:5px;font-size:12px;color:#46675b}.phase-head{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px}.event-clock{display:flex;align-items:center;justify-content:center;width:100%;min-width:220px;min-height:78px;box-sizing:border-box;padding:8px 16px;border-radius:12px;background:#0b4d37;color:white;font-size:clamp(38px,5vw,54px);line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums}.event-timer-actions .smallbtn{min-height:58px;padding:12px 22px;font-size:clamp(18px,2.2vw,24px);font-weight:600}.group-box{margin-top:12px}.dashboard-stats{grid-template-columns:repeat(5,minmax(0,1fr))!important}.dashboard-stats .card{min-width:0}@media(max-width:1100px){.dashboard-stats{grid-template-columns:repeat(3,minmax(0,1fr))!important}}@media(max-width:700px){.dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr))!important}}@media(max-width:480px){.dashboard-stats{grid-template-columns:1fr!important}}.config-modal{max-width:650px}.class-tabs{display:flex;gap:8px;margin:12px 0}.class-tabs button{border:1px solid #d4ded9;background:#f4f8f6;border-radius:9px;padding:9px 14px;cursor:pointer}.class-tabs button.active{background:#0b6b49;color:#fff;border-color:#0b6b49}.avatar-sm{width:34px;height:34px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-right:8px}.player-photo-preview{display:block;width:80px;height:80px;object-fit:cover;border-radius:10px;margin-top:8px}.file-field{display:flex;flex-direction:column;gap:5px}.video-grid video{width:100%;max-height:220px;border-radius:10px}.eventform{grid-template-columns:repeat(3,minmax(0,1fr))}.subform{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center}.event-clock-box{grid-column:1/-1;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.eventform>.primary{grid-column:1/-1}.controlbar{flex-wrap:wrap}.controlbar button{white-space:nowrap}.save-lineup-bar{display:flex;align-items:center;width:100%;margin:7px 0 12px}.save-lineup-btn{width:180px;min-width:180px;box-sizing:border-box;white-space:nowrap;background:#087443!important;color:#fff!important;border-color:#087443!important}.save-lineup-btn:hover{background:#075d3e!important;border-color:#075d3e!important;color:#fff!important}@media(max-width:700px){.save-lineup-bar .save-lineup-btn{width:260px!important;max-width:100%!important;min-width:0!important}.live-sheet .controlbar [data-action="finish"]{grid-column:1 / -1!important;width:100%!important;min-width:0!important;white-space:nowrap!important}}@media(min-width:700px) and (max-width:1800px) and (orientation:landscape) and (pointer:coarse){.save-lineup-bar .save-lineup-btn{width:260px!important;max-width:100%!important;min-width:0!important}}.eventform{gap:6px}.event-clock-box{padding:5px 0}.subform{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto;min-height:48px}.sub-clock-inline{display:flex;align-items:center;gap:5px}.sub-clock-inline .event-clock{min-width:62px;height:34px;font-size:12px}.subform .smallbtn{white-space:nowrap}.app-logo{width:54px!important;height:54px!important;object-fit:contain!important}.eventpanel{border-radius:16px!important;overflow:hidden}.eventpanel .panelhead{background:linear-gradient(90deg,#075d3e,#0b754d);color:#fff;padding:14px 16px;margin:-1px -1px 14px}.eventpanel .panelhead .muted{color:#d8eee5}.eventpanel .panelhead .tag{background:#fff;color:#075d3e}.event-section{background:#f7faf8;border:1px solid #e0e9e4;border-radius:12px;padding:12px;margin:10px 0}.event-section>label{display:block;font-weight:800;color:#24483b;margin-bottom:8px}.event-clock-layout{display:grid;grid-template-columns:auto minmax(86px,1fr) auto;gap:10px;align-items:center;width:100%;min-width:0}.event-half-selector{display:flex;gap:7px;flex-wrap:nowrap;margin:0}.event-half-selector .event-half-btn{white-space:nowrap}.event-adjust-group,.event-timer-actions{display:flex;gap:6px;flex-wrap:wrap}.event-adjust-group{margin-top:8px;justify-content:flex-start}.event-adjust-group .smallbtn,.event-timer-actions .smallbtn{min-height:38px}.event-clock{min-width:86px!important;height:46px!important;font-size:21px!important}.event-type-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.event-type-btn{min-height:78px;border:1px solid #d5e0da;border-radius:10px;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;cursor:pointer;font-size:12px}.event-type-btn span{font-size:25px}.event-type-btn.selected{background:#087447;color:#fff;border-color:#087447;box-shadow:0 2px 8px #075d3e2b}.event-type-hidden{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}.event-fields-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.event-fields-grid>div>small,.substitution-grid small{display:block;font-weight:700;color:#557268;margin:0 0 4px}.substitution-grid{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:10px}.event-form-actions{display:flex;gap:8px;margin-top:12px}.event-save-btn{flex:1}.eventpanel-locked{opacity:.96}.event-locked-notice{border-color:#e8c7c7;background:#fff3f3;color:#8b3030}.timeline{border-radius:16px;overflow:hidden}.timeline>h3{background:linear-gradient(90deg,#075d3e,#0b754d);color:#fff;padding:14px 16px;margin:0}.sheet-content-stack{display:flex;flex-direction:column;gap:16px;width:100%;min-width:0}.match-events-below{width:100%;min-width:0;border:1px solid #dfe9e4;background:#fff}.match-events-below .panelhead{padding:12px 16px;margin:0;background:linear-gradient(90deg,#075d3e,#0b754d);color:#fff}.match-events-below .panelhead .tag{background:#fff;color:#075d3e}.match-events-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px}.team-events-column{min-width:0;border:1px solid #dfe9e4;border-radius:12px;overflow:hidden;background:#fff}.team-events-head{padding:10px 12px;background:#f0f7f3;color:#14583f;font-size:15px;border-bottom:1px solid #dfe9e4}.team-events-empty{padding:20px!important;text-align:center}.team-events-column .eventrow{border-bottom:1px solid #edf2ef}.team-events-column .eventrow:last-child{border-bottom:0}.team-events-column .event-actions{flex-wrap:wrap}.team-events-column .event-actions>.muted{white-space:nowrap}.lineuppanel{width:100%;min-width:0}.lineuppanel .lineupteam{min-width:0}.lineuppanel .playerline{min-width:0}.lineuppanel .playerline>span{min-width:0;overflow-wrap:anywhere}.eventrow{padding:12px 14px!important}.event-actions{gap:5px!important}.event-actions .smallbtn{min-height:34px}/* V80: mantém ações visíveis ao alterar eventos em tablet na orientação vertical */
+.eventrow.eventrow-editing{display:flex!important;flex-wrap:wrap!important;align-items:flex-start!important;gap:10px!important;width:100%!important;min-width:0!important;box-sizing:border-box!important;overflow:visible!important}
+.eventrow.eventrow-editing .event-edit-inline{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;flex:1 1 100%!important;width:100%!important;min-width:0!important;overflow:visible!important}
+.eventrow.eventrow-editing .event-edit-inline select,
+.eventrow.eventrow-editing .event-edit-inline input{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important}
+.eventrow.eventrow-editing .event-actions{display:flex!important;flex:1 1 100%!important;flex-wrap:wrap!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;width:100%!important;min-width:0!important;overflow:visible!important;visibility:visible!important;opacity:1!important}
+.eventrow.eventrow-editing .event-actions button{display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:1 1 105px!important;min-width:90px!important;min-height:42px!important;white-space:normal!important;visibility:visible!important;opacity:1!important}
+@media(max-width:900px){
+.eventrow.eventrow-editing .event-edit-inline{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.eventrow.eventrow-editing .event-actions{justify-content:stretch!important}
+}
+@media(max-width:560px){
+.eventrow.eventrow-editing .event-edit-inline{grid-template-columns:minmax(0,1fr)!important}
+.eventrow.eventrow-editing .event-actions button{flex:1 1 100%!important;width:100%!important}
+}
+@media(max-width:1000px){.match-columns{grid-template-columns:repeat(2,minmax(0,1fr))}.live-sheet .sheet-head{grid-template-columns:1fr}.hero{grid-template-columns:1fr!important}.hero-score{min-height:80px!important}.lineup-columns{grid-template-columns:1fr}}@media(max-width:600px){.match-columns{grid-template-columns:1fr}.match-col-teams{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}.match-col-actions .smallbtn{min-width:0}.media-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.media-card .media-thumb,.media-card video{height:90px!important}.hero{padding:14px!important}}@media(max-width:900px){.event-type-grid{grid-template-columns:repeat(3,1fr)}.event-clock-layout{grid-template-columns:1fr}.event-fields-grid{grid-template-columns:1fr}.substitution-grid{grid-column:auto;grid-template-columns:1fr}.event-timer-actions{justify-content:center}}@media(max-width:560px){.event-type-grid{grid-template-columns:repeat(2,1fr)}.app-logo{width:46px!important;height:46px!important}}.reports-page{background:transparent;border:0;border-radius:0;padding:0;box-shadow:none;width:100%;max-width:none}.report-preview{width:100%;max-width:none}.match-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.match-column-card{border:1px solid #dce8e2;border-radius:14px;background:#fff;padding:13px;box-shadow:0 3px 12px rgba(10,72,48,.06);min-width:0}.match-column-card.is-live{border-color:#1b8d62;box-shadow:0 0 0 2px rgba(27,141,98,.08)}.match-col-head{display:flex;justify-content:space-between;align-items:center;gap:7px;margin-bottom:10px}.match-col-date{font-size:12px;color:#61776e;margin-bottom:12px}.match-col-teams{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;text-align:center}.match-col-teams>div{min-width:0;overflow-wrap:anywhere}.match-col-teams>strong{font-size:20px;white-space:nowrap}.match-col-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.match-col-actions .smallbtn{flex:1;min-width:110px}.live-sheet .sheet-head{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:18px;align-items:center}.lineup-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}.media-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))!important;gap:10px!important}.media-card{padding:9px!important;border-radius:12px!important}.media-card .media-thumb{width:100%!important;height:105px!important;object-fit:cover!important;border-radius:8px!important;display:block!important;margin-bottom:8px!important}.media-card video{width:100%!important;height:105px!important;object-fit:cover!important;border-radius:8px!important}.media-card b,.media-card small{display:block;overflow-wrap:anywhere}.dashboard-stats .card{border-radius:14px!important;padding:14px!important}.dashboard-stats{gap:10px!important}.hero{display:grid!important;grid-template-columns:minmax(0,1fr) 180px!important;gap:18px!important;align-items:center!important}.hero-score{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;min-height:100px!important;border:1px solid #dce8e2!important;border-radius:14px!important;background:#f7fbf9!important}.hero-score small{margin-top:4px}.panelhead{gap:14px}.games-section-block{box-shadow:0 3px 12px rgba(10,72,48,.04)}.sponsor-card img{max-width:120px!important;max-height:80px!important;width:auto!important;height:auto!important;object-fit:contain!important;display:block;margin:0 auto 8px}.report-brand{display:flex;align-items:center;gap:16px;padding:6px 4px 14px;border-bottom:3px solid #0b6b49}.report-brand img{width:92px;height:92px;object-fit:contain}.report-brand-kicker{font-size:11px;font-weight:900;letter-spacing:.12em;color:#6b7d75}.report-brand h2{margin:4px 0;font-size:24px;color:#124c39}.report-brand p{margin:0;color:#6b7d75}.report-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 18px}.report-tabs button{border:1px solid #d3e0da;background:#f6faf8;color:#194d3b;border-radius:9px;padding:9px 13px;font-weight:700;cursor:pointer}.report-tabs button.active{background:#0b6b49;color:#fff;border-color:#0b6b49}.report-title-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.report-title-row h2{margin:0;color:#173f32}.report-filter-help{margin:0 0 10px;padding:8px 10px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#557268;font-size:11px}.athlete-report-tools{display:none!important}.athlete-report-filters,.athlete-report-sort{display:none!important}.report-team-title{margin:14px 0 7px;color:#15553f}.report-athlete-table,.report-compact-table{width:100%;border-collapse:collapse}.report-athlete-table th,.report-athlete-table td,.report-compact-table th,.report-compact-table td{padding:5px 7px;border-bottom:1px solid #e4ece8;text-align:left;line-height:1.15}.report-athlete-table .report-sortable{cursor:pointer;user-select:none;white-space:nowrap}.report-athlete-table .report-sortable:hover{background:#dfeee7}.report-sort-indicator{font-size:10px}.report-filter-row th{padding:3px 4px;background:#f7faf8}.report-col-filter{width:100%;box-sizing:border-box;border:1px solid #cad9d2;border-radius:6px;background:#fff;padding:5px 5px;font-size:10px;min-width:55px}.report-athlete-table th,.report-compact-table th{background:#edf5f1;color:#285747;font-size:11px}.report-athlete-table td,.report-compact-table td{font-size:12px}.report-athlete-table tbody tr:nth-child(even),.report-compact-table tbody tr:nth-child(even){background:#fafcfb}.report-table-block{margin-bottom:12px}.cartoes-filter-help{margin:0 0 8px;padding:8px 10px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#557268;font-size:11px}.cartoes-report-table .cartoes-sortable{cursor:pointer;user-select:none;white-space:nowrap}.cartoes-report-table .cartoes-sortable:hover{background:#dfeee7}.cartoes-sort-indicator{font-size:10px}.cartoes-filter-row th{padding:3px 4px;background:#f7faf8}.cartoes-col-filter{width:100%;box-sizing:border-box;border:1px solid #cad9d2;border-radius:6px;background:#fff;padding:5px 5px;font-size:10px;min-width:55px}.cartoes-report-table th,.cartoes-report-table td{font-size:12px}.cartoes-filter-empty td{text-align:center}.report-preview{min-width:0}.report-preview .tablewrap{overflow-x:auto}.sumula-print .report-brand{margin-bottom:10px}@media(max-width:900px){.reports-page{padding:12px}}@media(max-width:560px){.lineup-category-summary{font-size:8px}.lineup-category-summary-title,.lineup-category-summary-row{grid-template-columns:minmax(48px,1.1fr) repeat(4,minmax(34px,1fr));gap:2px}.lineup-category-summary-title{font-size:7px}.lineup-category-summary-row{font-size:8px}.lineup-counts{gap:3px 7px;font-size:9px}.lineupteam-head{padding:9px}.lineupteam-head h4{font-size:14px}.report-brand{gap:9px}.report-brand img{width:56px;height:56px}.report-brand h2{font-size:16px}.report-brand p{font-size:11px}.report-tabs{gap:5px}.report-tabs button{padding:7px 9px;font-size:11px}.report-athlete-table th,.report-athlete-table td{padding:4px 5px;font-size:10px}.report-athlete-table{min-width:760px}.report-col-filter{font-size:9px;padding:4px 3px}}.report-voting-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#48675c;font-size:12px}.report-voting-table th:nth-child(1),.report-voting-table td:nth-child(1){width:5%;text-align:center}.report-voting-table th:nth-child(5),.report-voting-table td:nth-child(5),.report-voting-table th:nth-child(6),.report-voting-table td:nth-child(6){text-align:center;white-space:nowrap}.report-voting-table th,.report-voting-table td{padding:6px 8px}@media print{@page{size:A4 portrait;margin:4mm 4mm 5mm 4mm}html,body,#app,.layout{width:100%!important;max-width:none!important;min-width:0!important;margin:0!important;padding:0!important}.layout{display:block!important;grid-template-columns:none!important}.layout>main,main{width:100%!important;max-width:none!important;min-width:0!important;margin:0!important;padding:0!important;grid-column:1/-1!important}aside,.app-header,.report-tabs,.athlete-report-tools,.no-print{display:none!important}.reports-page{border:0;box-shadow:none;padding:0;width:100%;max-width:none}.report-brand img{width:70px;height:70px}.report-preview{width:100%;max-width:none}.report-athlete-table th,.report-athlete-table td,.report-compact-table th,.report-compact-table td{padding:2px 3px;font-size:7.5px;line-height:1.05}.report-athlete-table,.report-compact-table{width:100%;table-layout:auto}.report-athlete-table th:first-child,.report-athlete-table td:first-child{width:5%;white-space:nowrap}.report-athlete-table th:nth-child(2),.report-athlete-table td:nth-child(2){width:24%}.report-athlete-table th:nth-child(3),.report-athlete-table td:nth-child(3){width:13%}.report-athlete-table th:nth-child(4),.report-athlete-table td:nth-child(4){width:12%}.report-athlete-table th:nth-child(5),.report-athlete-table td:nth-child(5){width:13%}.report-athlete-table th:nth-child(6),.report-athlete-table td:nth-child(6){width:11%}.report-athlete-table th:nth-child(7),.report-athlete-table td:nth-child(7){width:7%}.report-athlete-table th:nth-child(8),.report-athlete-table td:nth-child(8){width:15%}.report-athlete-table .report-col-filter{font-size:7px;padding:2px;min-width:0}.report-preview{margin:0!important;padding:0!important}.reports-page{margin:0!important;padding:0!important;position:relative;left:0!important;right:0!important}.report-preview{margin-left:0!important;margin-right:0!important}.report-brand{padding:2px 0 7px;margin:0 0 6px}.report-brand img{width:52px;height:52px}.report-brand h2{font-size:15px}.report-brand p{font-size:8px}.report-title-row{margin-bottom:5px}.report-title-row h2{font-size:13px}.report-team-title{font-size:11px;margin:6px 0 3px}.report-filter-help{font-size:7px;padding:4px 5px;margin-bottom:5px}.report-tabs{display:none}.tablewrap{overflow:visible!important}.sumula-print .sumula-match{padding:7px}.sumula-print .sumula-match>div{font-size:13px;gap:12px}.sumula-print .sumula-match strong{font-size:18px}.sumula-print .sumula-officials{margin:6px 0;padding:5px;font-size:8px}.sumula-print .sumula-grid{gap:7px}.sumula-print .sumula-grid th,.sumula-print .sumula-grid td,.sumula-print>table th,.sumula-print>table td{padding:2px 3px;font-size:7.5px}.sumula-signatures{margin-top:18px;gap:15px;font-size:8px}}
+.lineup-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;width:100%;min-width:0}.lineupteam{border:1px solid #dfe9e4;border-radius:14px;overflow:hidden;background:#fff;min-width:0}.lineupteam-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:11px 13px;background:#f0f7f3;border-bottom:1px solid #dfe9e4}.lineupteam-title{min-width:0}.lineupteam-head h4{margin:0;color:#15553f;font-size:17px}.lineup-counts{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:5px;color:#557268;font-size:11px;font-weight:700}.lineup-category-summary{margin:0;border-bottom:1px solid #dfe9e4;background:#f8fbf9;padding:7px 8px;font-size:10px}.lineup-category-summary-title,.lineup-category-summary-row{display:grid;grid-template-columns:minmax(72px,1.15fr) repeat(4,minmax(48px,1fr));align-items:center;gap:4px;text-align:center}.lineup-category-summary-title{color:#557268;font-size:9px;font-weight:900;text-transform:uppercase;margin-bottom:3px}.lineup-category-summary-title span:first-child,.lineup-category-summary-row b{text-align:left}.lineup-category-summary-row{padding:2px 0;color:#173f32}.lineup-category-summary-row b{font-weight:900}.lineup-category-summary-row span{font-weight:800}.lineup-category-summary-row span:not(:first-child){font-variant-numeric:tabular-nums}.lineup-counts span{white-space:nowrap}.lineup-counts b{color:#173f32;font-weight:900}.lineup-list{width:100%;min-width:0}.lineup-player-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(76px,112px) 68px 108px 38px;align-items:center;gap:7px;padding:8px 9px;border-bottom:1px solid #edf2ef;min-width:0}.lineup-nickname{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#527064;font-size:12px;font-weight:600}.lineup-category{display:flex;align-items:center;justify-content:center;min-width:0;padding:5px 4px;border-radius:7px;background:#edf5f1;color:#277255;font-size:10px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:capitalize}.lineup-player-row:last-child{border-bottom:0}.presence-control{display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer}.presence-control input{position:absolute;opacity:0;pointer-events:none}.presence-box{width:22px;height:22px;min-width:22px;border:2px solid #687b73;border-radius:4px;background:#fff;position:relative}.presence-control input:checked+.presence-box{background:#1594df;border-color:#1594df}.presence-control input:checked+.presence-box:after{content:'✓';position:absolute;color:#fff;font-size:17px;font-weight:900;left:2px;top:-2px}.player-name-wrap{min-width:0;display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}.player-name-wrap b{font-size:14px;color:#173f32;overflow-wrap:anywhere}.player-name-wrap small{font-size:10px;font-weight:800;text-transform:lowercase;color:#277255;white-space:nowrap}.is-absent .player-name-wrap b{color:#8b6f6f;text-decoration:none}.starter-toggle{width:108px;min-width:108px;border:1px solid #cbd9d2;border-radius:9px;padding:8px 7px;background:#f4f7f5;color:#41685a;font-weight:800;cursor:pointer}.starter-toggle.active{background:#5ac06a;color:#fff;border-color:#4aad59}.starter-toggle:disabled{opacity:.48;cursor:not-allowed}.verify-player-btn{width:38px!important;min-width:38px;padding:7px 4px!important}.player-data-modal{max-width:650px}.player-data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:15px 0}.player-data-grid>div{padding:10px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8}.player-data-grid small{display:block;color:#688077;font-size:10px;margin-bottom:3px}.player-data-photo{width:110px;height:110px;object-fit:cover;border-radius:12px;display:block;margin:10px auto}.sumula-print .report-title-row{border-bottom:0}.sumula-print .report-title-row h2{font-size:22px}.sumula-grid-stacked{grid-template-columns:1fr!important}.lineup-locked{opacity:.96}.starter-toggle.absent{background:#f1eeee;color:#8b6f6f;border-color:#dfcccc}.lineup-locked .verify-player-btn{opacity:1}
 /* V14 - ajuste responsivo para celulares */
 @media(max-width:700px){
   html,body,#app{width:100%!important;max-width:100%!important;min-width:0!important;overflow-x:hidden!important}
@@ -1155,7 +1851,7 @@ function ensureCustomStyles(){if(document.querySelector('#ouroCustomStyles'))ret
   .match-col-teams>strong{font-size:17px!important}
   .media-grid{gap:7px!important}
 }
-@media(max-width:760px){.lineup-columns{grid-template-columns:1fr 1fr;gap:8px}.lineupteam-head{padding:8px}.lineupteam-head h4{font-size:13px}.lineup-player-row{grid-template-columns:minmax(0,1fr) 78px 32px;gap:4px;padding:7px 5px}.player-name-wrap{gap:3px}.player-name-wrap b{font-size:11px}.player-name-wrap small{font-size:8px}.starter-toggle{width:78px;min-width:78px;padding:7px 3px;font-size:10px}.verify-player-btn{width:32px!important;min-width:32px!important;font-size:11px!important}.presence-box{width:18px;height:18px;min-width:18px}.presence-control{gap:5px}.player-data-grid{grid-template-columns:1fr 1fr}}@media(max-width:430px){.lineup-columns{grid-template-columns:1fr 1fr}.lineup-player-row{grid-template-columns:minmax(0,1fr) 66px 28px}.starter-toggle{width:66px;min-width:66px;font-size:9px}.verify-player-btn{width:28px!important;min-width:28px!important;padding:5px 2px!important}.player-name-wrap b{font-size:10px}.player-name-wrap small{font-size:7px}.lineupteam-head h4{font-size:11px}.lineupteam-head .tag{font-size:8px}}.competition-switch{display:flex;align-items:center;gap:7px;font-size:10px;font-weight:800;color:#71847b}.competition-switch select{border:1px solid #d7e2dc;border-radius:9px;padding:8px 10px;background:#fff;max-width:300px}.competition-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.competition-card{border:1px solid #dfe9e4;border-radius:14px;padding:16px;background:#fff;box-shadow:0 5px 18px #0b5d3b0d}.competition-card.selected{border-color:#0b6542;box-shadow:0 0 0 2px #0b65421c}.competition-card-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.competition-card h3{margin:7px 0 8px}.competition-actions{display:flex;gap:7px;margin-top:13px}.competition-actions .smallbtn{flex:1}@media(max-width:700px){.competition-switch{max-width:180px}.competition-switch select{max-width:160px}}
+@media(max-width:760px){.lineup-columns{grid-template-columns:1fr 1fr;gap:8px}.lineupteam-head{padding:8px}.lineupteam-head h4{font-size:13px}.lineup-player-row{grid-template-columns:minmax(0,1fr) 54px 78px 32px;gap:4px;padding:7px 5px}.lineup-category{font-size:8px;padding:4px 2px}.player-name-wrap{gap:3px}.player-name-wrap b{font-size:11px}.player-name-wrap small{font-size:8px}.starter-toggle{width:78px;min-width:78px;padding:7px 3px;font-size:10px}.verify-player-btn{width:32px!important;min-width:32px!important;font-size:11px!important}.presence-box{width:18px;height:18px;min-width:18px}.presence-control{gap:5px}.player-data-grid{grid-template-columns:1fr 1fr}}@media(max-width:430px){.lineup-columns{grid-template-columns:1fr 1fr}.lineup-player-row{grid-template-columns:minmax(0,1fr) 48px 66px 28px}.lineup-category{font-size:7px;padding:3px 2px}.starter-toggle{width:66px;min-width:66px;font-size:9px}.verify-player-btn{width:28px!important;min-width:28px!important;padding:5px 2px!important}.player-name-wrap b{font-size:10px}.player-name-wrap small{font-size:7px}.lineupteam-head h4{font-size:11px}.lineupteam-head .tag{font-size:8px}}.competition-switch{display:flex;align-items:center;gap:7px;font-size:10px;font-weight:800;color:#71847b}.competition-switch select{border:1px solid #d7e2dc;border-radius:9px;padding:8px 10px;background:#fff;max-width:300px}.competition-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.competition-card{border:1px solid #dfe9e4;border-radius:14px;padding:16px;background:#fff;box-shadow:0 5px 18px #0b5d3b0d}.competition-card.selected{border-color:#0b6542;box-shadow:0 0 0 2px #0b65421c}.competition-card-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.competition-card h3{margin:7px 0 8px}.competition-actions{display:flex;gap:7px;margin-top:13px}.competition-actions .smallbtn{flex:1}@media(max-width:700px){.competition-switch{max-width:180px}.competition-switch select{max-width:160px}}
 
 aside nav button{min-height:36px!important;height:36px!important;padding:7px 10px!important;margin:0!important;line-height:1.05!important}
 aside nav{gap:2px!important}
@@ -1167,6 +1863,12 @@ aside nav{gap:2px!important}
 .moderator-status span{font-weight:800;font-size:12px}
 .moderator-status.approved span{color:#0b6542}
 .moderator-status.pending span{color:#9a6500}
+.lineup-category-summary-wrap{width:100%;min-width:0;border-bottom:1px solid #dfe9e4;background:#f8fbf9}.lineup-category-summary-caption{padding:6px 8px 2px;color:#245b48;font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.02em}.lineup-category-summary{border-bottom:0!important}.lineup-category-summary-title span,.lineup-category-summary-row span,.lineup-category-summary-row b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lineup-columns{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:12px!important;width:100%!important;min-width:0!important}.lineupteam{min-width:0!important;width:100%!important}@media(max-width:600px){.lineup-columns{grid-template-columns:1fr!important;gap:10px!important}.lineup-category-summary-title,.lineup-category-summary-row{grid-template-columns:minmax(58px,1.15fr) repeat(4,minmax(38px,1fr))!important;gap:2px!important}.lineup-category-summary-title{font-size:7px!important}.lineup-category-summary-row{font-size:8px!important}.lineup-category-summary-caption{font-size:9px!important}}@media(min-width:601px) and (max-width:1100px){.lineup-columns{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:10px!important}.lineup-player-row{grid-template-columns:minmax(0,1fr) 58px 92px 34px!important;gap:5px!important;padding:7px 6px!important}.lineup-category{font-size:9px!important}.statusbtn{width:92px!important;min-width:92px!important;font-size:10px!important;padding:6px 3px!important}.verify-player-btn{padding:5px!important}}@media(min-width:1101px){.lineup-columns{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}}
+@media(max-width:600px){
+.lineup-player-row{grid-template-columns:minmax(0,1fr) minmax(58px,82px) 52px 92px 32px!important;gap:4px!important;padding:7px 5px!important}
+.lineup-nickname{font-size:10px}
+.lineup-category{font-size:9px;padding:4px 2px}
+}
 </style>`)}
 function ensureMobileFixV15(){
   if(document.querySelector('#ouroMobileFixV15'))return;
@@ -1210,6 +1912,189 @@ function ensureMobileFixV15(){
   .match-col-teams>strong{font-size:18px!important}
   .team-flag{width:26px!important}
 }
+
+/* V81: botões para iniciar cada tempo no mesmo tamanho dos seletores 1º/2º Tempo */
+.live-sheet .controlbar button[data-action="start1"],
+.live-sheet .controlbar button[data-action="start2"]{
+  min-height:54px!important;
+  padding:12px 22px!important;
+  font-size:clamp(18px,2.2vw,23px)!important;
+  font-weight:700!important;
+  border-radius:10px!important;
+  line-height:1.2!important;
+}
+ 
+@media(max-width:700px){
+ .event-clock-layout{grid-template-columns:minmax(0,1fr) auto!important;gap:8px!important}
+ .event-half-selector{grid-column:1/-1;justify-content:flex-start}
+ .event-clock{grid-column:1;grid-row:2;min-width:82px!important}
+ .event-timer-actions{grid-column:2;grid-row:2;justify-content:flex-end}
+}
+@media(max-width:420px){
+ .event-half-selector .event-half-btn{min-width:0!important;padding:9px 12px!important;font-size:16px!important}
+ .event-timer-actions{gap:4px!important}
+ .event-timer-actions .smallbtn{padding:8px 10px!important;font-size:14px!important}
+}
+
+/* V83: visor do cronômetro de ocorrência mais estreito */
+.event-clock-layout{grid-template-columns:auto minmax(150px,260px) auto!important;justify-content:space-between!important}
+.event-clock-layout .event-clock{width:100%!important;min-width:0!important;max-width:260px!important;justify-self:center!important;padding-left:10px!important;padding-right:10px!important}
+@media(max-width:700px){
+ .event-clock-layout{grid-template-columns:minmax(0,1fr) auto!important}
+ .event-clock-layout .event-clock{width:100%!important;max-width:190px!important;min-width:0!important;justify-self:start!important}
+}
+
+/* V86: atalho da votação da partida abaixo da súmula/escalação */
+.live-voting-shortcut{display:flex;justify-content:flex-end;align-items:center;margin:10px 0 14px;width:100%}
+.live-voting-shortcut button{min-height:44px;padding:10px 18px;font-weight:700}
+.match-voting-card{scroll-margin-top:18px}
+@media(max-width:600px){.live-voting-shortcut{justify-content:stretch}.live-voting-shortcut button{width:100%;white-space:normal}}
+
+/* V90: corrigir escalação em celular — equipes empilhadas para liberar largura aos nomes */
+@media (max-width:600px){
+  .lineup-columns{
+    grid-template-columns:minmax(0,1fr)!important;
+    gap:10px!important;
+  }
+  .lineupteam{
+    width:100%!important;
+    min-width:0!important;
+  }
+  .lineup-player-row{
+    grid-template-columns:minmax(0,1fr) 58px 62px 88px 30px!important;
+    gap:4px!important;
+    padding:7px 5px!important;
+    min-width:0!important;
+  }
+  .presence-control{min-width:0!important;gap:5px!important}
+  .presence-control .player-name-wrap{min-width:0!important;flex:1 1 auto!important}
+  .player-name-wrap b{
+    white-space:normal!important;
+    overflow-wrap:anywhere!important;
+    word-break:normal!important;
+    font-size:11px!important;
+    line-height:1.2!important;
+  }
+  .lineup-nickname{
+    min-width:0!important;
+    max-width:58px!important;
+    font-size:9px!important;
+    white-space:nowrap!important;
+    overflow:hidden!important;
+    text-overflow:ellipsis!important;
+  }
+  .lineup-category{
+    width:62px!important;
+    min-width:62px!important;
+    max-width:62px!important;
+    box-sizing:border-box!important;
+    font-size:8px!important;
+    padding:5px 2px!important;
+    white-space:nowrap!important;
+  }
+  .lineup-player-row .statusbtn{
+    width:88px!important;
+    min-width:88px!important;
+    max-width:88px!important;
+    box-sizing:border-box!important;
+    font-size:9px!important;
+    padding:7px 2px!important;
+    white-space:nowrap!important;
+  }
+  .verify-player-btn{
+    width:30px!important;
+    min-width:30px!important;
+    padding:5px 1px!important;
+  }
+}
+
+
+/* V93 FINAL: largura mínima real para a coluna do nome em celular vertical */
+@media (max-width:600px) and (orientation:portrait){
+  .lineuppanel .lineup-columns{
+    display:grid!important;
+    grid-template-columns:minmax(0,1fr)!important;
+    width:100%!important;
+    min-width:0!important;
+  }
+  .lineuppanel .lineupteam{
+    width:100%!important;
+    min-width:0!important;
+    max-width:100%!important;
+  }
+  .lineuppanel .lineup-player-row{
+    display:grid!important;
+    grid-template-columns:minmax(130px,1fr) 48px 62px 88px 30px!important;
+    grid-auto-columns:auto!important;
+    align-items:center!important;
+    gap:4px!important;
+    width:100%!important;
+    min-width:0!important;
+    height:auto!important;
+    min-height:52px!important;
+    padding:7px 5px!important;
+    box-sizing:border-box!important;
+  }
+  .lineuppanel .lineup-player-row>.presence-control{
+    grid-column:1!important;
+    display:flex!important;
+    flex-direction:row!important;
+    align-items:center!important;
+    gap:5px!important;
+    width:100%!important;
+    min-width:0!important;
+    max-width:none!important;
+    overflow:visible!important;
+  }
+  .lineuppanel .lineup-player-row>.lineup-nickname{grid-column:2!important}
+  .lineuppanel .lineup-player-row>.lineup-category{grid-column:3!important}
+  .lineuppanel .lineup-player-row>.statusbtn{grid-column:4!important}
+  .lineuppanel .lineup-player-row>.verify-player-btn{grid-column:5!important}
+  .lineuppanel .presence-control input{position:absolute!important}
+  .lineuppanel .presence-control .presence-box{
+    display:block!important;
+    flex:0 0 18px!important;
+    width:18px!important;
+    min-width:18px!important;
+  }
+  .lineuppanel .presence-control .player-name-wrap{
+    display:block!important;
+    flex:1 1 auto!important;
+    width:auto!important;
+    min-width:0!important;
+    max-width:none!important;
+    overflow:visible!important;
+  }
+  .lineuppanel .presence-control .player-name-wrap b{
+    display:block!important;
+    width:auto!important;
+    min-width:0!important;
+    font-size:11px!important;
+    line-height:1.25!important;
+    white-space:normal!important;
+    overflow-wrap:break-word!important;
+    word-break:normal!important;
+  }
+  .lineuppanel .lineup-nickname{
+    width:48px!important;min-width:0!important;max-width:48px!important;
+    white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;
+    font-size:9px!important;
+  }
+  .lineuppanel .lineup-category{
+    width:62px!important;min-width:0!important;max-width:62px!important;
+    padding:5px 2px!important;font-size:8px!important;
+    white-space:nowrap!important;overflow:hidden!important;
+  }
+  .lineuppanel .lineup-player-row>.statusbtn{
+    width:88px!important;min-width:0!important;max-width:88px!important;
+    padding:7px 2px!important;font-size:9px!important;white-space:nowrap!important;
+  }
+  .lineuppanel .lineup-player-row>.verify-player-btn{
+    width:30px!important;min-width:0!important;max-width:30px!important;
+    padding:5px 1px!important;
+  }
+}
+
 </style>`);
 }
 
@@ -1355,6 +2240,8 @@ function ensureTabletPortraitV20(){
   document.head.insertAdjacentHTML('beforeend',`<style id="ouroTabletPortraitV20">
 /* V20 - tablet vertical: sobrescreve as regras gerais de portrait/mobile anteriores */
 @media (min-width:500px) and (max-width:1100px) and (orientation:portrait){
+  .save-lineup-bar .save-lineup-btn{width:calc((100% - 6px)/2)!important;min-width:0!important}
+
   html,body,#app{width:100%!important;min-width:0!important;max-width:none!important;overflow-x:hidden!important}
   .layout{display:grid!important;grid-template-columns:72px minmax(0,1fr)!important;width:100%!important;min-width:0!important;max-width:none!important;align-items:stretch!important}
   .layout>aside{width:72px!important;min-width:72px!important;max-width:72px!important;padding:10px 6px!important;box-sizing:border-box!important;overflow:hidden!important}
@@ -1386,11 +2273,15 @@ function ensureTabletPortraitV20(){
   .phase-card{min-width:0!important;max-width:none!important}
   .lineup-columns{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:14px!important;width:100%!important}
   .lineupteam{min-width:0!important;max-width:none!important}
-  .lineup-player-row{grid-template-columns:minmax(0,1fr) 90px 34px!important;min-width:0!important}
+  /* V22.5 - súmula/escalação no tablet vertical: 4 colunas reais (nome | categoria | situação | consulta) */
+  .lineup-player-row{grid-template-columns:minmax(0,1fr) 64px 82px 34px!important;min-width:0!important;gap:5px!important;padding:8px 6px!important}
+  .lineup-category{width:100%!important;min-width:0!important;box-sizing:border-box!important;font-size:9px!important;padding:5px 3px!important}
+  .statusbtn{width:82px!important;min-width:82px!important;box-sizing:border-box!important;font-size:10px!important;padding:7px 3px!important;white-space:nowrap!important}
+  .verify-player-btn{width:34px!important;min-width:34px!important;padding:6px 2px!important}
   .player-name-wrap{min-width:0!important}
-  .player-name-wrap b{font-size:12px!important;overflow-wrap:anywhere!important}
-  .starter-toggle{width:90px!important;min-width:90px!important;font-size:10px!important}
-  .media-grid{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:10px!important;width:100%!important}
+  .player-name-wrap b{font-size:12px!important;overflow-wrap:anywhere!important;line-height:1.2!important}
+  .starter-toggle{width:82px!important;min-width:82px!important;font-size:10px!important}
+  .lineup-category-summary{font-size:9px!important;padding:6px 5px!important}.lineup-category-summary-title,.lineup-category-summary-row{grid-template-columns:minmax(58px,1.15fr) repeat(4,minmax(42px,1fr))!important;gap:3px!important}.lineup-category-summary-title{font-size:8px!important}.lineup-category-summary-row{font-size:9px!important}  .media-grid{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:10px!important;width:100%!important}
   .media-grid:not(.video-grid) .media-card{width:100%!important;max-width:none!important;justify-self:stretch!important}
   .media-card{min-width:0!important;max-width:none!important}
   .media-card .media-thumb,.media-card video{width:100%!important;height:90px!important}
@@ -1533,7 +2424,152 @@ function ensureTabletPortraitV22(){
   .media-card{min-width:0!important;max-width:100%!important}
   .live-sheet,.public-live-sheet{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important}
 }
+
+  /* V89: compactar somente as colunas Categoria e Situação na escalação em tablet vertical */
+  @media (orientation:portrait) and (min-width:601px) and (max-width:1100px){
+    .lineup-columns{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+    .lineup-player-row{
+      grid-template-columns:minmax(0,1fr) 46px 58px 64px 26px!important;
+      gap:3px!important;padding:6px 4px!important;min-width:0!important;
+    }
+    .lineup-category{
+      width:58px!important;min-width:0!important;max-width:58px!important;
+      box-sizing:border-box!important;font-size:8px!important;
+      padding:4px 1px!important;white-space:nowrap!important;
+      overflow:hidden!important;text-overflow:ellipsis!important;
+    }
+    .lineup-player-row .statusbtn{
+      width:64px!important;min-width:64px!important;max-width:64px!important;
+      box-sizing:border-box!important;font-size:8px!important;
+      padding:5px 1px!important;white-space:nowrap!important;
+      overflow:hidden!important;text-overflow:clip!important;
+    }
+    .lineup-nickname{font-size:8px!important;min-width:0!important;overflow:hidden!important;text-overflow:ellipsis!important}
+    .player-name-wrap b{font-size:10px!important;overflow-wrap:anywhere!important}
+    .verify-player-btn{width:26px!important;min-width:26px!important;padding:4px 1px!important}
+  }
+
 </style>`);
+}
+
+function ensureTabletLandscapePanelStyles(){
+  if(document.querySelector('#ouroTabletLandscapePanelFix'))return;
+  document.head.insertAdjacentHTML('beforeend',`<style id="ouroTabletLandscapePanelFix">
+  /* V22.5 - painel lateral no tablet horizontal: não remontar botões nem sobrepor o rodapé. */
+  @media (min-width:700px) and (max-width:1800px) and (orientation:landscape) and (pointer:coarse){
+    html,body,#app{width:100%!important;min-width:0!important;max-width:none!important;overflow-x:hidden!important}
+    .layout:not(.reports-layout){
+      display:block!important;
+      width:100%!important;
+      min-width:0!important;
+      max-width:none!important;
+      position:relative!important;
+    }
+    .layout:not(.reports-layout)>aside{
+      position:fixed!important;
+      left:0!important;
+      top:0!important;
+      bottom:0!important;
+      width:262px!important;
+      min-width:262px!important;
+      max-width:262px!important;
+      height:100vh!important;
+      max-height:100vh!important;
+      margin:0!important;
+      padding:12px 10px!important;
+      box-sizing:border-box!important;
+      display:flex!important;
+      flex-direction:column!important;
+      overflow:hidden!important;
+      z-index:1000!important;
+    }
+    .layout:not(.reports-layout)>aside .brand{
+      flex:0 0 auto!important;
+      width:100%!important;
+      box-sizing:border-box!important;
+      margin:0!important;
+      padding:4px 6px 12px!important;
+      white-space:nowrap!important;
+    }
+    .layout:not(.reports-layout)>aside nav{
+      flex:1 1 auto!important;
+      min-height:0!important;
+      width:100%!important;
+      display:flex!important;
+      flex-direction:column!important;
+      gap:3px!important;
+      overflow-y:auto!important;
+      overflow-x:hidden!important;
+      padding:0 2px!important;
+      box-sizing:border-box!important;
+      scrollbar-width:thin!important;
+    }
+    .layout:not(.reports-layout)>aside nav button{
+      flex:0 0 36px!important;
+      width:100%!important;
+      height:36px!important;
+      min-height:36px!important;
+      max-height:36px!important;
+      margin:0!important;
+      padding:6px 8px!important;
+      box-sizing:border-box!important;
+      display:flex!important;
+      align-items:center!important;
+      justify-content:flex-start!important;
+      gap:8px!important;
+      white-space:nowrap!important;
+      overflow:hidden!important;
+      font-size:12px!important;
+      line-height:1!important;
+    }
+    .layout:not(.reports-layout)>aside nav button i{
+      flex:0 0 19px!important;
+      width:19px!important;
+      min-width:19px!important;
+      margin:0!important;
+      font-size:18px!important;
+      line-height:1!important;
+      text-align:center!important;
+    }
+    .layout:not(.reports-layout)>aside nav button span{
+      display:inline!important;
+      flex:1 1 auto!important;
+      min-width:0!important;
+      white-space:nowrap!important;
+      overflow:hidden!important;
+      text-overflow:ellipsis!important;
+    }
+    .layout:not(.reports-layout)>aside .sidefoot{
+      position:static!important;
+      flex:0 0 auto!important;
+      width:100%!important;
+      max-width:100%!important;
+      margin:10px 0 0!important;
+      padding:8px 2px 4px!important;
+      box-sizing:border-box!important;
+      font-size:10px!important;
+      line-height:1.3!important;
+      overflow:hidden!important;
+    }
+    .layout:not(.reports-layout)>aside .sidefoot-credit{
+      display:block!important;
+      margin-top:5px!important;
+      font-size:12px!important;
+      line-height:1.2!important;
+      white-space:nowrap!important;
+      overflow:hidden!important;
+      text-overflow:ellipsis!important;
+    }
+    .layout:not(.reports-layout)>main{
+      width:calc(100% - 262px)!important;
+      min-width:0!important;
+      max-width:calc(100% - 262px)!important;
+      margin-left:262px!important;
+      box-sizing:border-box!important;
+      overflow-x:hidden!important;
+    }
+  }
+  </style>`);
 }
 
 function ensureMediaTabletLandscapeStyles(){
@@ -1608,6 +2644,79 @@ function ensureAthleteToolbarStyles(){if(document.querySelector('#ouroAthleteToo
 .athlete-actions [data-crud=\"player\"]{order:2!important}
 .athlete-actions [data-player-export]{order:3!important}
 </style>`)}
+
+
+function ensureReportsFlowScrollFix(){
+  if(document.querySelector('#ouroReportsFlowScrollFix'))return;
+  document.head.insertAdjacentHTML('beforeend',`<style id="ouroReportsFlowScrollFix">
+    /* V49: rolagem natural, sem fixar altura nem ocultar o conteúdo dos relatórios */
+    html:has(.layout.reports-layout),
+    body:has(.layout.reports-layout),
+    #app:has(.layout.reports-layout){
+      height:auto!important;
+      min-height:100%!important;
+      overflow-y:auto!important;
+      overflow-x:hidden!important;
+    }
+    .layout.reports-layout{
+      min-height:100dvh!important;
+      height:auto!important;
+      overflow:visible!important;
+      align-items:start!important;
+    }
+    .layout.reports-layout>aside{
+      align-self:stretch!important;
+    }
+    .layout.reports-layout>main.reports-mode{
+      height:auto!important;
+      min-height:100dvh!important;
+      max-height:none!important;
+      overflow:visible!important;
+      padding:0 0 36px!important;
+      touch-action:pan-y!important;
+      -webkit-overflow-scrolling:touch!important;
+    }
+    .layout.reports-layout>main.reports-mode>.reports-page{
+      height:auto!important;
+      min-height:0!important;
+      overflow:visible!important;
+      padding:0 12px 36px!important;
+      box-sizing:border-box!important;
+    }
+    .layout.reports-layout .report-tabs{
+      display:flex!important;
+      flex-wrap:wrap!important;
+      align-items:stretch!important;
+      gap:8px!important;
+      width:100%!important;
+      overflow:visible!important;
+      white-space:normal!important;
+    }
+    .layout.reports-layout .report-tabs button{
+      flex:1 1 170px!important;
+      min-width:145px!important;
+      max-width:100%!important;
+      white-space:normal!important;
+      overflow-wrap:anywhere!important;
+    }
+    .layout.reports-layout .report-preview{
+      height:auto!important;
+      max-height:none!important;
+      overflow:visible!important;
+      margin-bottom:24px!important;
+    }
+    .layout.reports-layout .report-preview .tablewrap{
+      max-height:none!important;
+      overflow-x:auto!important;
+      overflow-y:visible!important;
+      -webkit-overflow-scrolling:touch!important;
+    }
+    @media(max-width:760px){
+      .layout.reports-layout>main.reports-mode>.reports-page{padding:0 8px 36px!important}
+      .layout.reports-layout .report-tabs button{flex:1 1 135px!important;min-width:120px!important}
+    }
+  </style>`);
+}
 
 function ensureReportsCleanStyles(){
   if(document.querySelector('#ouroReportsCleanStyles'))return;
@@ -1955,6 +3064,93 @@ function ensureReportsCleanStyles(){
       box-sizing:border-box!important;
     }
   }
+  @media (min-width:700px) and (orientation:landscape){
+    /* V22.5 - somente Relatórios no tablet horizontal: igualar a estrutura
+       da barra lateral das demais abas e impedir sobreposição do rodapé. */
+    .layout.reports-layout>aside{
+      display:flex!important;
+      flex-direction:column!important;
+      align-items:stretch!important;
+      justify-content:flex-start!important;
+      padding:12px 10px!important;
+      overflow:hidden!important;
+    }
+    .layout.reports-layout>aside .brand{
+      flex:0 0 auto!important;
+      width:100%!important;
+      box-sizing:border-box!important;
+      margin:0!important;
+      padding:4px 6px 12px!important;
+    }
+    .layout.reports-layout>aside nav{
+      flex:1 1 auto!important;
+      min-height:0!important;
+      width:100%!important;
+      display:flex!important;
+      flex-direction:column!important;
+      gap:3px!important;
+      overflow-y:auto!important;
+      overflow-x:hidden!important;
+      padding:0 2px!important;
+      box-sizing:border-box!important;
+    }
+    .layout.reports-layout>aside nav button{
+      flex:0 0 36px!important;
+      width:100%!important;
+      height:36px!important;
+      min-height:36px!important;
+      max-height:36px!important;
+      margin:0!important;
+      padding:6px 8px!important;
+      box-sizing:border-box!important;
+      display:flex!important;
+      align-items:center!important;
+      justify-content:flex-start!important;
+      gap:8px!important;
+      white-space:nowrap!important;
+      overflow:hidden!important;
+      font-size:12px!important;
+      line-height:1!important;
+    }
+    .layout.reports-layout>aside nav button i{
+      flex:0 0 19px!important;
+      width:19px!important;
+      min-width:19px!important;
+      margin:0!important;
+      font-size:18px!important;
+      line-height:1!important;
+      text-align:center!important;
+    }
+    .layout.reports-layout>aside nav button span{
+      display:inline!important;
+      flex:1 1 auto!important;
+      min-width:0!important;
+      white-space:nowrap!important;
+      overflow:hidden!important;
+      text-overflow:ellipsis!important;
+    }
+    .layout.reports-layout>aside .sidefoot{
+      position:static!important;
+      flex:0 0 auto!important;
+      width:100%!important;
+      max-width:100%!important;
+      margin:10px 0 0!important;
+      padding:8px 2px 4px!important;
+      box-sizing:border-box!important;
+      font-size:10px!important;
+      line-height:1.3!important;
+      overflow:hidden!important;
+    }
+    .layout.reports-layout>aside .sidefoot-credit{
+      display:block!important;
+      margin-top:5px!important;
+      font-size:12px!important;
+      line-height:1.2!important;
+      white-space:nowrap!important;
+      overflow:hidden!important;
+      text-overflow:ellipsis!important;
+    }
+  }
   .report-voting-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#48675c;font-size:12px}.report-voting-table th:nth-child(1),.report-voting-table td:nth-child(1){width:5%;text-align:center}.report-voting-table th:nth-child(5),.report-voting-table td:nth-child(5),.report-voting-table th:nth-child(6),.report-voting-table td:nth-child(6){text-align:center;white-space:nowrap}.report-voting-table th,.report-voting-table td{padding:6px 8px}@media print{
     .layout.reports-layout{display:block!important;width:100%!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important}
     .layout.reports-layout>aside,.layout.reports-layout .app-header,.layout.reports-layout .report-tabs,.layout.reports-layout .no-print{display:none!important}
@@ -1969,8 +3165,400 @@ function ensureReportsCleanStyles(){
   </style>`);
 }
 
-function ensureEventHalfStyles(){if(document.getElementById('event-half-styles'))return;const st=document.createElement('style');st.id='event-half-styles';st.textContent='.event-half-selector{display:flex;gap:8px;flex-wrap:wrap}.event-half-btn{transition:all .15s ease}.event-half-btn.event-half-active{background:#087f5b!important;color:#fff!important;border-color:#087f5b!important;box-shadow:0 0 0 2px rgba(8,127,91,.12) inset}.event-half-btn.event-half-active:hover{background:#066b4d!important;color:#fff!important}.event-half-btn:disabled{opacity:.55}';document.head.appendChild(st)}
-function render(){ensureCustomStyles();ensureEventHalfStyles();ensureSumulaStyles();ensureMediaCompactV17();ensureMobileFixV15();ensureMobileFixV16();ensureTabletPortraitV19();ensureTabletPortraitV20();ensureTabletPortraitV22();ensureAthleteToolbarStyles();ensureDatabaseStyles();ensureMediaTabletLandscapeStyles();ensureMediaTabletLandscapeV23();ensureReportsCleanStyles();const isReports=state.tab==='relatorios';app.innerHTML=`<div class="layout ${isReports?'reports-layout':''}">${nav()}<main class="${isReports?'reports-mode':''}">${isReports?'':header()}${state.loading?'<section class="panel"><div class="empty">Carregando dados...</div></section>':content()}</main></div>`;bind();if(state.timerStartedAt)startTicker();if(state.eventTimerStartedAt)startEventTicker()}
+
+function ensureEventHalfStyles(){if(document.getElementById('event-half-styles'))return;const st=document.createElement('style');st.id='event-half-styles';st.textContent='.event-half-selector{display:flex;gap:10px;flex-wrap:wrap}.event-half-btn{transition:all .15s ease;min-width:150px!important;min-height:54px!important;padding:12px 22px!important;font-size:clamp(18px,2.2vw,23px)!important;font-weight:700!important;border-radius:10px!important}.event-half-btn.event-half-active{background:#087f5b!important;color:#fff!important;border-color:#087f5b!important;box-shadow:0 0 0 2px rgba(8,127,91,.12) inset}.event-half-btn.event-half-active:hover{background:#066b4d!important;color:#fff!important}.event-half-btn:disabled{opacity:.55}';document.head.appendChild(st)}
+
+function ensureYoutubeTopAreaFix(){
+ let st=document.getElementById('youtube-top-area-fix');
+ if(!st){st=document.createElement('style');st.id='youtube-top-area-fix';document.head.appendChild(st);}
+ st.textContent=`
+ body>#youtubePersistentPlayer{position:fixed!important;top:96px!important;right:10px!important;left:auto!important;bottom:auto!important;width:250px!important;min-width:0!important;max-width:calc(100vw - 300px)!important;height:auto!important;max-height:none!important;margin:0!important;z-index:99999!important;box-sizing:border-box!important;display:block!important;background:#064b37!important;color:#fff!important;padding:7px!important;border-radius:12px!important;box-shadow:0 4px 16px #0004!important}
+ body>#youtubePersistentPlayer[hidden]{display:none!important}
+ body>#youtubePersistentPlayer .youtube-persistent-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:6px!important;margin:0 0 5px!important;font-size:10px!important}
+ body>#youtubePersistentPlayer .youtube-persistent-head strong{font-size:10px!important;line-height:1.2!important}
+ body>#youtubePersistentPlayer .youtube-persistent-head button{font-size:10px!important;line-height:1.15!important;padding:5px 6px!important;max-width:110px!important;white-space:normal!important}
+ body>#youtubePersistentPlayer #youtubePersistentFrameSlot{display:block!important;width:100%!important;height:auto!important;aspect-ratio:16/9!important;max-height:none!important;overflow:hidden!important}
+ body>#youtubePersistentPlayer #youtubePersistentFrameSlot iframe{display:block!important;width:100%!important;height:100%!important;min-height:0!important;max-height:none!important;border:0!important}
+ body>#youtubePersistentPlayer.youtube-on-live-tab{position:absolute!important;top:0!important;left:0!important;right:0!important;width:100%!important;max-width:100%!important;z-index:2!important;box-sizing:border-box!important;border-radius:0 0 12px 12px!important}
+ body>#youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot{aspect-ratio:16/9!important;width:100%!important}
+ @media(max-width:900px){body>#youtubePersistentPlayer{top:96px!important;right:8px!important;width:200px!important;max-width:calc(100vw - 290px)!important}body>#youtubePersistentPlayer.youtube-on-live-tab{top:0!important;left:0!important;right:0!important;width:100%!important;max-width:100%!important}}
+ @media(max-width:560px){body>#youtubePersistentPlayer{top:92px!important;right:6px!important;width:160px!important;max-width:calc(100vw - 220px)!important}body>#youtubePersistentPlayer.youtube-on-live-tab{top:0!important;left:0!important;right:0!important;width:100%!important;max-width:100%!important}}
+ `;
+}
+function ensureYoutubePlayerFixV5(){let st=document.getElementById('youtubePlayerFixV5');if(!st){st=document.createElement('style');st.id='youtubePlayerFixV5';document.head.appendChild(st)}st.textContent=`
+/* V5: player pequeno, sem cobrir os controles do jogo nem a barra lateral */
+body > #youtubePersistentPlayer,
+body > #youtubePersistentPlayer.youtube-on-live-tab{
+ position:fixed!important;top:98px!important;right:8px!important;left:auto!important;bottom:auto!important;
+ width:220px!important;min-width:0!important;max-width:calc(100vw - 300px)!important;
+ height:auto!important;max-height:none!important;box-sizing:border-box!important;
+ z-index:30!important;margin:0!important;padding:5px!important;border-radius:10px!important;
+}
+body > #youtubePersistentPlayer #youtubePersistentFrameSlot{display:block!important;width:100%!important;height:auto!important;aspect-ratio:16/9!important;overflow:hidden!important}
+body > #youtubePersistentPlayer #youtubePersistentFrameSlot iframe{display:block!important;width:100%!important;height:100%!important;min-height:0!important;border:0!important}
+body > #youtubePersistentPlayer .youtube-persistent-head{font-size:9px!important;gap:3px!important;margin:0 0 3px!important}
+body > #youtubePersistentPlayer .youtube-persistent-head strong{font-size:9px!important}
+body > #youtubePersistentPlayer .youtube-persistent-head button{font-size:9px!important;padding:2px 4px!important}.youtube-persistent-actions{display:flex!important;align-items:center!important;gap:4px!important;flex-wrap:wrap!important}.youtube-persistent-head{flex-wrap:wrap!important}
+@media(max-width:900px){body > #youtubePersistentPlayer,body > #youtubePersistentPlayer.youtube-on-live-tab{top:98px!important;right:6px!important;width:190px!important;max-width:calc(100vw - 300px)!important}}
+@media(max-width:600px){body > #youtubePersistentPlayer,body > #youtubePersistentPlayer.youtube-on-live-tab{top:98px!important;right:5px!important;width:145px!important;max-width:calc(100vw - 290px)!important}}
+`;}
+
+function ensureYoutubeCentralFlowStyles(){if(document.getElementById('youtube-central-flow-v9'))return;const st=document.createElement('style');st.id='youtube-central-flow-v9';st.textContent='main>#youtubePersistentPlayer.youtube-on-live-tab{position:relative!important;top:auto!important;right:auto!important;bottom:auto!important;left:auto!important;width:100%!important;max-width:100%!important;min-width:0!important;margin:0 0 14px!important;z-index:1!important;box-sizing:border-box!important;background:#fff!important;color:#17352b!important;border-radius:0 0 12px 12px!important;box-shadow:0 2px 8px #0002!important;padding:10px!important;transform:none!important}main>#youtubePersistentPlayer.youtube-on-live-tab .youtube-persistent-head{display:flex!important;align-items:center!important;justify-content:space-between!important;flex-wrap:wrap!important;gap:8px!important;font-size:14px!important;margin-bottom:8px!important}main>#youtubePersistentPlayer.youtube-on-live-tab .youtube-persistent-head button{font-size:12px!important;padding:7px 10px!important;max-width:none!important}main>#youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot{width:100%!important;height:auto!important;aspect-ratio:16/9!important}main>#youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot iframe{width:100%!important;height:100%!important}';document.head.appendChild(st)}
+function ensureYoutubeTabletLandscapeHeightV17(){if(document.getElementById('youtube-tablet-landscape-height-v17'))return;const st=document.createElement('style');st.id='youtube-tablet-landscape-height-v17';st.textContent='@media (orientation:landscape) and (min-width:900px) and (max-height:800px){body>#youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot,main>#youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot{height:46vh!important;max-height:420px!important;aspect-ratio:auto!important}body>#youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot iframe,main>#youtubePersistentPlayer.youtube-on-live-tab #youtubePersistentFrameSlot iframe{height:100%!important;max-height:100%!important;aspect-ratio:auto!important}}';document.head.appendChild(st)}
+function ensurePublicMediaStyles(){if(document.getElementById('publicMediaStyles'))return;const st=document.createElement('style');st.id='publicMediaStyles';st.textContent='.media-public-submit{background:#f6faf8;border:1px solid #dce9e2;padding:14px;margin:12px 0}.media-public-submit label{display:block;font-weight:600;margin:8px 0;color:#294b3e}.media-public-submit input,.media-public-submit select{display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:10px;border:1px solid #cbdad2;border-radius:8px;background:#fff}.media-approval-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #e1ebe5}.media-approval-actions{display:flex;gap:6px;flex-wrap:wrap}@media(max-width:650px){.media-approval-row{align-items:flex-start;flex-direction:column}}';document.head.appendChild(st)}
+function ensureLiveStandingsStyles(){if(document.getElementById('live-standings-styles'))return;const st=document.createElement('style');st.id='live-standings-styles';st.textContent='.live-standings-score{display:inline-block;margin-left:7px;padding:2px 6px;border-radius:6px;background:#fff0f0;color:#b91c1c;font-size:.86em;white-space:nowrap}.provisional-points{display:block;color:#b45309;font-size:10px;line-height:1.2}';document.head.appendChild(st)}
+
+function ensureReportsPortraitScrollV50(){
+  if(document.getElementById('ouroReportsPortraitScrollV50'))return;
+  const st=document.createElement('style');
+  st.id='ouroReportsPortraitScrollV50';
+  st.textContent=`
+    /* V50 - Tablet em posição vertical: a área principal é o único scroll vertical */
+    @media (min-width:500px) and (max-width:1100px) and (orientation:portrait){
+      html:has(.layout.reports-layout),
+      body:has(.layout.reports-layout),
+      #app:has(.layout.reports-layout){
+        height:100%!important;
+        min-height:0!important;
+        overflow:hidden!important;
+        overscroll-behavior:none!important;
+      }
+      .layout.reports-layout{
+        display:block!important;
+        position:relative!important;
+        width:100%!important;
+        height:100dvh!important;
+        min-height:0!important;
+        max-height:100dvh!important;
+        overflow:hidden!important;
+      }
+      .layout.reports-layout>aside{
+        position:fixed!important;
+        left:0!important;
+        top:0!important;
+        bottom:0!important;
+        height:100dvh!important;
+        max-height:100dvh!important;
+        overflow-y:auto!important;
+        overscroll-behavior:contain!important;
+      }
+      .layout.reports-layout>main.reports-mode{
+        display:block!important;
+        position:fixed!important;
+        left:180px!important;
+        top:0!important;
+        right:0!important;
+        bottom:0!important;
+        width:auto!important;
+        height:100dvh!important;
+        min-height:0!important;
+        max-height:100dvh!important;
+        margin:0!important;
+        padding:14px 14px calc(28px + env(safe-area-inset-bottom, 0px))!important;
+        box-sizing:border-box!important;
+        overflow-x:auto!important;
+        overflow-y:scroll!important;
+        -webkit-overflow-scrolling:touch!important;
+        overscroll-behavior-y:contain!important;
+        touch-action:pan-y pan-x!important;
+        scrollbar-gutter:stable!important;
+      }
+      .layout.reports-layout>main.reports-mode>.reports-page{
+        display:block!important;
+        position:relative!important;
+        height:auto!important;
+        min-height:0!important;
+        max-height:none!important;
+        overflow:visible!important;
+        padding:0 0 36px!important;
+        touch-action:pan-y!important;
+      }
+      .layout.reports-layout .report-preview{
+        height:auto!important;
+        max-height:none!important;
+        overflow:visible!important;
+      }
+      .layout.reports-layout .report-preview .tablewrap{
+        max-height:none!important;
+        overflow-x:auto!important;
+        overflow-y:visible!important;
+        -webkit-overflow-scrolling:touch!important;
+      }
+    }
+  `;
+  document.head.appendChild(st);
+}
+
+
+function ensureReportsAllRowsScrollV51(){
+  if(document.getElementById('ouroReportsAllRowsScrollV51'))return;
+  const st=document.createElement('style');
+  st.id='ouroReportsAllRowsScrollV51';
+  st.textContent=`
+    /* V51 - Todos os relatórios: permitir que a lista/tabela cresça até o último registro */
+    .layout.reports-layout>main.reports-mode{
+      min-height:0!important;
+      max-height:none!important;
+      overscroll-behavior-y:contain!important;
+      -webkit-overflow-scrolling:touch!important;
+      scrollbar-width:auto!important;
+      touch-action:pan-y pan-x!important;
+      padding-bottom:calc(110px + env(safe-area-inset-bottom, 0px))!important;
+    }
+    .layout.reports-layout>main.reports-mode>.reports-page,
+    .layout.reports-layout .report-preview,
+    .layout.reports-layout .report-preview>.panel,
+    .layout.reports-layout .report-preview>.card,
+    .layout.reports-layout .report-preview>.report-table-block{
+      height:auto!important;
+      min-height:0!important;
+      max-height:none!important;
+      overflow:visible!important;
+      contain:none!important;
+    }
+    .layout.reports-layout .report-preview .tablewrap,
+    .layout.reports-layout .report-preview .table-wrap{
+      height:auto!important;
+      min-height:0!important;
+      max-height:none!important;
+      overflow-x:auto!important;
+      overflow-y:visible!important;
+      -webkit-overflow-scrolling:touch!important;
+      touch-action:pan-x pan-y!important;
+    }
+    .layout.reports-layout .report-athlete-table,
+    .layout.reports-layout .report-compact-table,
+    .layout.reports-layout .report-voting-table{
+      height:auto!important;
+      max-height:none!important;
+      overflow:visible!important;
+    }
+    @media (min-width:500px) and (max-width:1800px) and (pointer:coarse){
+      html:has(.layout.reports-layout),
+      body:has(.layout.reports-layout),
+      #app:has(.layout.reports-layout){
+        min-height:0!important;
+        height:100%!important;
+        overflow:hidden!important;
+      }
+      .layout.reports-layout{
+        min-height:0!important;
+        height:100dvh!important;
+        max-height:100dvh!important;
+        overflow:hidden!important;
+      }
+      .layout.reports-layout>main.reports-mode{
+        position:fixed!important;
+        top:0!important;
+        bottom:0!important;
+        height:auto!important;
+        max-height:none!important;
+        overflow-x:auto!important;
+        overflow-y:auto!important;
+        padding-bottom:calc(120px + env(safe-area-inset-bottom, 0px))!important;
+        box-sizing:border-box!important;
+      }
+      .layout.reports-layout>main.reports-mode>.reports-page{
+        display:block!important;
+        position:relative!important;
+        height:auto!important;
+        max-height:none!important;
+        overflow:visible!important;
+        padding-bottom:36px!important;
+      }
+    }
+  `;
+  document.head.appendChild(st);
+}
+
+
+function ensureReportsPrintWidthV52(){
+  if(document.getElementById('ouroReportsPrintWidthV52'))return;
+  const st=document.createElement('style');
+  st.id='ouroReportsPrintWidthV52';
+  st.textContent=`
+    @media print{
+      @page{size:A4 portrait!important;margin:6mm!important}
+      html,body,#app,.layout,.layout.reports-layout,
+      .layout.reports-layout>main.reports-mode,
+      .layout.reports-layout>main.reports-mode>.reports-page,
+      .reports-page,.report-preview{
+        width:100%!important;
+        min-width:0!important;
+        max-width:none!important;
+        margin-left:0!important;
+        margin-right:0!important;
+        padding-left:0!important;
+        padding-right:0!important;
+        box-sizing:border-box!important;
+      }
+      html,body,#app,.layout,.layout.reports-layout{
+        overflow:visible!important;
+      }
+      .layout.reports-layout{display:block!important}
+      .layout.reports-layout>main.reports-mode{
+        display:block!important;
+        position:static!important;
+        height:auto!important;
+        max-height:none!important;
+        overflow:visible!important;
+      }
+      .reports-page,.report-preview,.report-preview .tablewrap{
+        overflow:visible!important;
+        break-inside:auto!important;
+      }
+      .report-preview table,
+      .report-athlete-table,.report-compact-table,.report-voting-table,
+      .cartoes-report-table{
+        width:100%!important;
+        min-width:0!important;
+        max-width:none!important;
+        table-layout:auto!important;
+        border-collapse:collapse!important;
+      }
+      .report-athlete-table th,.report-athlete-table td,
+      .report-compact-table th,.report-compact-table td,
+      .report-voting-table th,.report-voting-table td,
+      .cartoes-report-table th,.cartoes-report-table td{
+        font-size:9px!important;
+        padding:3px 5px!important;
+        line-height:1.15!important;
+        overflow-wrap:anywhere!important;
+      }
+      .report-brand,.report-title-row{width:100%!important}
+    }
+  `;
+  document.head.appendChild(st);
+}
+
+
+
+function printCurrentReportV65(){
+  const source=document.querySelector('.layout.reports-layout .report-preview');
+  if(!source){window.print();return;}
+
+  // Abre uma prévia independente. O comando de impressão fica em um botão
+  // dentro dessa página para que o toque do usuário acione o diálogo nativo
+  // do Android/Chrome (sem depender de uma chamada assíncrona bloqueada).
+  const printWindow=window.open('','_blank');
+  if(!printWindow){
+    toast('O navegador bloqueou a página de impressão. Permita pop-ups para este site e tente novamente.','error');
+    return;
+  }
+
+  const clone=source.cloneNode(true);
+  clone.querySelectorAll('.no-print,[data-report-print],.report-tabs').forEach(el=>el.remove());
+  const styles=[...document.querySelectorAll('link[rel="stylesheet"],style')].map(el=>{
+    if(el.tagName==='LINK')return `<link rel="stylesheet" href="${String(el.href).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}">`;
+    return `<style>${el.textContent.replace(/<\/style/gi,'<\\/style')}</style>`;
+  }).join('\n');
+
+  const printCss=`
+    @page{size:A4 portrait;margin:8mm}
+    html,body{display:block!important;width:auto!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;overflow:visible!important;background:#fff!important}
+    *,*::before,*::after{box-sizing:border-box!important;transform:none!important;zoom:1!important;max-height:none!important}
+    body{font-family:Arial,Helvetica,sans-serif!important;color:#111!important;font-size:9pt!important}
+    #ouro-print-toolbar{display:flex;position:sticky;top:0;z-index:99999;gap:12px;align-items:center;padding:12px 14px;margin:0 0 12px;background:#075b3e;color:#fff;font:600 15px Arial,sans-serif;box-shadow:0 2px 8px #0003}
+    #ouro-print-toolbar button{appearance:none;border:0;border-radius:8px;background:#fff;color:#075b3e;font-weight:700;font-size:15px;padding:12px 18px;min-height:44px;cursor:pointer}
+    #ouro-print-toolbar span{font-size:12px;font-weight:400}
+    #ouro-print-document{display:block!important;position:static!important;float:none!important;width:100%!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;overflow:visible!important}
+    #ouro-print-document .report-preview{display:block!important;position:static!important;float:none!important;clear:both!important;width:100%!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;overflow:visible!important;border:0!important;box-shadow:none!important}
+    #ouro-print-document .report-title-row{display:flex!important;width:100%!important;max-width:none!important;justify-content:flex-start!important;align-items:center!important}
+    #ouro-print-document .report-title-row button,#ouro-print-document .no-print,#ouro-print-document [data-report-print],#ouro-print-document .report-tabs,#ouro-print-document .athlete-report-tools,#ouro-print-document .athlete-report-filters,#ouro-print-document .athlete-report-sort{display:none!important}
+    #ouro-print-document .tablewrap,#ouro-print-document .table-wrap,#ouro-print-document .report-games-wrap{display:block!important;position:static!important;width:100%!important;min-width:0!important;max-width:none!important;height:auto!important;max-height:none!important;margin:0!important;padding:0!important;overflow:visible!important}
+    #ouro-print-document .report-table-block,#ouro-print-document .report-content,#ouro-print-document .report-section,#ouro-print-document .report-team-section,#ouro-print-document .panel,#ouro-print-document .card,#ouro-print-document .report-athletes-by-team-continuous{display:block!important;position:static!important;float:none!important;clear:both!important;width:100%!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin-left:0!important;margin-right:0!important;overflow:visible!important;break-inside:auto!important;page-break-inside:auto!important}
+    /* Fluxo vertical: a tabela e o corpo podem continuar na mesma folha; somente cada linha é mantida inteira. Isso evita que uma última linha seja empurrada para outra página deixando grande área vazia. */
+    #ouro-print-document table{display:table!important;width:100%!important;min-width:0!important;max-width:none!important;height:auto!important;max-height:none!important;margin:0 0 2mm!important;table-layout:auto!important;border-collapse:collapse!important;break-inside:auto!important;page-break-inside:auto!important;}
+    #ouro-print-document thead{display:table-header-group!important;break-inside:avoid!important;page-break-inside:avoid!important}
+    #ouro-print-document tbody{display:table-row-group!important;break-inside:auto!important;page-break-inside:auto!important}
+    #ouro-print-document tr{display:table-row!important;break-inside:auto!important;page-break-inside:auto!important;min-height:0!important;height:auto!important;orphans:1!important;widows:1!important}
+    #ouro-print-document th,#ouro-print-document td{font-size:8pt!important;line-height:1.12!important;padding:2px 4px!important;white-space:normal!important;overflow-wrap:anywhere!important;word-break:normal!important;vertical-align:middle!important}
+    #ouro-print-document h2{font-size:16pt!important;margin:0 0 4mm!important}
+    #ouro-print-document h3{font-size:12pt!important;margin:4mm 0 2mm!important}
+    #ouro-print-document .sumula-match{padding:3mm!important;margin-bottom:2mm!important}
+    #ouro-print-document .sumula-officials{padding:2mm!important;margin:2mm 0!important;font-size:7.5pt!important}
+    /* Súmula: as duas equipes ficam lado a lado, em vez de gerar uma folha para cada equipe. */
+    #ouro-print-document .sumula-grid,
+    #ouro-print-document .sumula-grid-stacked{
+      display:grid!important;
+      grid-template-columns:repeat(2,minmax(0,1fr))!important;
+      align-items:start!important;
+      gap:5mm!important;
+      width:100%!important;
+      min-width:0!important;
+      max-width:none!important;
+      margin:0 0 2mm!important;
+    }
+    #ouro-print-document .sumula-grid>div,
+    #ouro-print-document .sumula-grid-stacked>div{
+      display:block!important;
+      width:100%!important;
+      min-width:0!important;
+      max-width:none!important;
+      margin:0!important;
+      break-inside:avoid!important;
+      page-break-inside:avoid!important;
+    }
+    #ouro-print-document .sumula-grid table,
+    #ouro-print-document .sumula-grid-stacked table{
+      width:100%!important;
+      table-layout:fixed!important;
+      margin:0!important;
+    }
+    #ouro-print-document .sumula-roster-table{
+      width:100%!important;
+      table-layout:fixed!important;
+    }
+    #ouro-print-document .sumula-roster-table th:nth-child(1),
+    #ouro-print-document .sumula-roster-table td:nth-child(1){width:5%!important}
+    #ouro-print-document .sumula-roster-table th:nth-child(2),
+    #ouro-print-document .sumula-roster-table td:nth-child(2){width:40%!important}
+    #ouro-print-document .sumula-roster-table th:nth-child(3),
+    #ouro-print-document .sumula-roster-table td:nth-child(3){width:20%!important}
+    #ouro-print-document .sumula-roster-table th:nth-child(4),
+    #ouro-print-document .sumula-roster-table td:nth-child(4){width:23%!important}
+    #ouro-print-document .sumula-roster-table th:nth-child(5),
+    #ouro-print-document .sumula-roster-table td:nth-child(5){width:12%!important}
+    #ouro-print-document .sumula-grid th,
+    #ouro-print-document .sumula-grid td,
+    #ouro-print-document .sumula-grid-stacked th,
+    #ouro-print-document .sumula-grid-stacked td{
+      font-size:7pt!important;
+      line-height:1.05!important;
+      padding:1.5px 3px!important;
+      white-space:normal!important;
+      overflow-wrap:anywhere!important;
+    }
+    #ouro-print-document .sumula-grid h3,
+    #ouro-print-document .sumula-grid-stacked h3{
+      font-size:9pt!important;
+      margin:1mm 0!important;
+    }
+    #ouro-print-document .sumula-print>h3{font-size:9pt!important;margin:2mm 0 1mm!important}
+    #ouro-print-document h1,#ouro-print-document h2,#ouro-print-document h3{break-after:avoid!important;page-break-after:avoid!important}
+    #ouro-print-document .report-brand{display:flex!important;width:100%!important;max-width:none!important}
+    #ouro-print-document .report-athlete-table,#ouro-print-document .report-compact-table,#ouro-print-document .report-voting-table{width:100%!important;min-width:0!important;max-width:none!important;table-layout:auto!important}
+    #ouro-print-document img{max-width:100%!important;height:auto!important}
+    *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+    @media print{#ouro-print-toolbar{display:none!important}html,body{margin:0!important;padding:0!important}#ouro-print-document{width:100%!important}}
+  `;
+
+  printWindow.document.open();
+  printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="${location.href}"><title>Relatório - Ouro e Prata V70</title>${styles}<style id="ouro-print-v68">${printCss}</style></head><body><div id="ouro-print-toolbar"><button type="button" id="ouro-print-action">🖨️ Imprimir / Salvar em PDF</button><span>Toque no botão e escolha “Salvar como PDF” nas opções de impressão.</span></div><main id="ouro-print-document">${clone.outerHTML}</main><script>document.getElementById('ouro-print-action').addEventListener('click',function(){try{window.focus();window.print();}catch(e){alert('Não foi possível abrir a impressão. Use o menu do navegador e escolha Imprimir.');}});<\/script></body></html>`);
+  printWindow.document.close();
+}
+
+function render(){
+  ensureCopaStyles();
+  // Persistência feita em toda renderização, cobrindo navegação por menu, botões e relatórios.
+  try{
+    localStorage.setItem('ouro_prata_active_tab_v53',state.tab||'dashboard');
+    if(state.tab==='relatorios' && state.reportType) localStorage.setItem('ouro_prata_report_type_v53',state.reportType);
+    if(state.selectedMatch?.id) localStorage.setItem('ouro_prata_selected_match_v53',String(state.selectedMatch.id));
+    else if(state.tab!=='ao_vivo') localStorage.removeItem('ouro_prata_selected_match_v53');
+  }catch(e){console.warn('Não foi possível salvar a aba atual.',e)}
+  ensureLiveStandingsStyles();ensurePublicMediaStyles();ensureYoutubeCentralFlowStyles();ensureYoutubeTabletLandscapeHeightV17();ensureCustomStyles();
+ensureEventHalfStyles();ensureSumulaStyles();ensureMediaCompactV17();ensureMobileFixV15();ensureMobileFixV16();ensureTabletPortraitV19();ensureTabletPortraitV20();ensureTabletPortraitV22();ensureAthleteToolbarStyles();ensureDatabaseStyles();ensureTabletLandscapePanelStyles();ensureMediaTabletLandscapeStyles();ensureMediaTabletLandscapeV23();ensureReportsFlowScrollFix();ensureReportsCleanStyles();ensureReportsPortraitScrollV50();ensureReportsAllRowsScrollV51();ensureReportsPrintWidthV52();ensureYoutubeStyles();ensureYoutubeTopAreaFix();ensureYoutubePlayerFixV5();const isReports=state.tab==='relatorios';app.innerHTML=`<div class="layout ${isReports?'reports-layout':''}">${nav()}<main class="${isReports?'reports-mode':''}">${isReports?'':header()}${state.loading?'<section class="panel"><div class="empty">Carregando dados...</div></section>':content()}</main></div>`;syncYoutubePersistentPlayer();ensureDigitalWallClockStyles();bind();if(document.getElementById('digitalWallClock'))startDigitalWallClock();else stopDigitalWallClock();if(state.timerStartedAt)startTicker();if(state.eventTimerStartedAt)startEventTicker()}
 
 async function openMatchFromButton(id){
   try{
@@ -1979,6 +3567,12 @@ async function openMatchFromButton(id){
       return;
     }
 
+    if(state.selectedMatch && String(state.selectedMatch.id)!==String(id) && !(await confirmLeaveLineup())) return;
+    if(!state.selectedMatch || String(state.selectedMatch.id)!==String(id)){
+      state.matchStartLineupMatchId=null;
+      state.matchStartLineup={};
+    }
+    state.lineupDirty=false;
     state.tab='ao_vivo';
 
     const cached=state.matches.find(m=>String(m.id)===String(id));
@@ -2089,12 +3683,33 @@ async function openMatchFromButton(id){
 function bindCartoesReportFilters(){if(!document.querySelector('#cartoesReportRowColors')){const st=document.createElement('style');st.id='cartoesReportRowColors';st.textContent='.cartoes-report-table tbody tr.cartao-row-amarelo > td{background:#fff2a8!important;color:#4a3b00}.cartoes-report-table tbody tr.cartao-row-vermelho > td{background:#f4b0b0!important;color:#650000}.cartoes-report-table tbody tr.cartao-row-amarelo:hover > td{background:#ffe77a!important}.cartoes-report-table tbody tr.cartao-row-vermelho:hover > td{background:#ef8f8f!important}.report-voting-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 10px;padding:9px 11px;border:1px solid #dfe9e4;border-radius:9px;background:#f7faf8;color:#48675c;font-size:12px}.report-voting-table th:nth-child(1),.report-voting-table td:nth-child(1){width:5%;text-align:center}.report-voting-table th:nth-child(5),.report-voting-table td:nth-child(5),.report-voting-table th:nth-child(6),.report-voting-table td:nth-child(6){text-align:center;white-space:nowrap}.report-voting-table th,.report-voting-table td{padding:6px 8px}@media print{.cartoes-report-table tbody tr.cartao-row-amarelo > td{background:#fff2a8!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.cartoes-report-table tbody tr.cartao-row-vermelho > td{background:#f4b0b0!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}';document.head.appendChild(st)}const table=document.querySelector('.cartoes-report-table');if(!table)return;const norm=v=>String(v||'').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g,'');const inputs=[...table.querySelectorAll('.cartoes-col-filter')];const rows=[...table.querySelectorAll('tbody tr[data-cartao-row]')];const apply=()=>{const filters=inputs.map(i=>norm(i.value.trim()));rows.forEach(r=>{const cells=[...r.children];const ok=filters.every((f,i)=>!f||norm(cells[i]?.textContent||'').includes(f));r.style.display=ok?'':'none'});const empty=table.querySelector('.cartoes-filter-empty');if(empty)empty.remove();if(rows.length&&!rows.some(r=>r.style.display!== 'none'))table.querySelector('tbody').insertAdjacentHTML('beforeend','<tr class="cartoes-filter-empty"><td colspan="4" class="muted">Nenhum cartão corresponde aos filtros.</td></tr>')};inputs.forEach(i=>i.addEventListener('input',apply));table.querySelectorAll('.cartoes-sortable').forEach(th=>th.addEventListener('click',()=>{const idx=Number(th.dataset.cartoesSort);const dir=th.dataset.dir==='asc'?'desc':'asc';table.querySelectorAll('.cartoes-sortable').forEach(x=>{x.dataset.dir='';x.querySelector('.cartoes-sort-indicator').textContent=''});th.dataset.dir=dir;th.querySelector('.cartoes-sort-indicator').textContent=dir==='asc'?' ↑':' ↓';rows.sort((a,b)=>{const av=a.children[idx]?.dataset.sort||a.children[idx]?.textContent||'';const bv=b.children[idx]?.dataset.sort||b.children[idx]?.textContent||'';if(idx===3)return (Number(av)-Number(bv))*(dir==='asc'?1:-1);return String(av).localeCompare(String(bv),'pt-BR',{numeric:true,sensitivity:'base'})*(dir==='asc'?1:-1)});const tbody=table.querySelector('tbody');rows.forEach(r=>tbody.appendChild(r));apply()}));apply()}
 
 function bindAthleteReportFilters(){const blocks=[...document.querySelectorAll('[data-athlete-report-block]')];const norm=v=>String(v||'').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g,'');const applyBlock=block=>{const inputs=[...block.querySelectorAll('.report-col-filter')];const tbody=block.querySelector('tbody');if(!tbody)return;const rows=[...tbody.querySelectorAll('tr[data-athlete-report-row]')];const filters=inputs.map(i=>norm(i.value.trim()));rows.forEach(r=>{const cells=[...r.children];const ok=filters.every((f,i)=>!f||norm(cells[i]?.textContent||'').includes(f));r.style.display=ok?'':'none'});const activeRows=rows.slice().sort((a,b)=>{const av=a.children[Number(block.dataset.sortCol||0)]?.dataset.sort||a.children[Number(block.dataset.sortCol||0)]?.textContent||'';const bv=b.children[Number(block.dataset.sortCol||0)]?.dataset.sort||b.children[Number(block.dataset.sortCol||0)]?.textContent||'';const ai=Number(av),bi=Number(bv);if(av!==''&&bv!==''&&Number.isFinite(ai)&&Number.isFinite(bi))return (ai-bi)*(block.dataset.sortDir==='desc'?-1:1);return String(av).localeCompare(String(bv),'pt-BR',{numeric:true,sensitivity:'base'})*(block.dataset.sortDir==='desc'?-1:1)});activeRows.forEach(r=>tbody.appendChild(r));const empty=block.querySelector('.report-filter-empty');if(empty)empty.remove();if(rows.length&&!rows.some(r=>r.style.display!=='none')){tbody.insertAdjacentHTML('beforeend','<tr class="report-filter-empty"><td colspan="8" class="muted">Nenhuma linha corresponde aos filtros.</td></tr>')}};blocks.forEach(block=>{block.dataset.sortCol='0';block.dataset.sortDir='asc';block.querySelectorAll('.report-col-filter').forEach(i=>i.addEventListener('input',()=>applyBlock(block)));block.querySelectorAll('.report-sortable').forEach(th=>th.addEventListener('click',()=>{const idx=Number(th.dataset.sortCol);if(Number(block.dataset.sortCol)===idx)block.dataset.sortDir=block.dataset.sortDir==='asc'?'desc':'asc';else{block.dataset.sortCol=String(idx);block.dataset.sortDir='asc'}block.querySelectorAll('.report-sort-indicator').forEach(x=>x.textContent='');th.querySelector('.report-sort-indicator').textContent=block.dataset.sortDir==='asc'?' ↑':' ↓';applyBlock(block)}));applyBlock(block)})}
-function bind(){document.querySelectorAll('[data-open-match]').forEach(b=>{b.type='button';b.onclick=async e=>{e.preventDefault();e.stopImmediatePropagation();await openMatchFromButton(b.dataset.openMatch)}});document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;state.reportType=null;render()});document.querySelectorAll('[data-tab-direct]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tabDirect;state.reportType=null;render()});document.querySelector('#competitionSelector')?.addEventListener('change',e=>switchCompetition(e.target.value));document.querySelector('[data-new-competition]')?.addEventListener('click',()=>openCompetitionModal());document.querySelectorAll('[data-edit-competition]').forEach(b=>b.onclick=()=>openCompetitionModal(b.dataset.editCompetition));document.querySelectorAll('[data-select-competition]').forEach(b=>b.onclick=()=>switchCompetition(b.dataset.selectCompetition));document.querySelectorAll('[data-crud]').forEach(b=>b.onclick=()=>crudModal(b.dataset.crud));document.querySelectorAll('[data-edit-crud]').forEach(b=>b.onclick=()=>crudModal(b.dataset.editCrud,b.dataset.id));document.querySelectorAll('[data-delete-crud]').forEach(b=>b.onclick=()=>deleteCrud(b.dataset.deleteCrud,b.dataset.id));document.querySelectorAll('[data-save-crud]').forEach(b=>b.onclick=()=>saveCrud(b.dataset.saveCrud,b.dataset.id));document.querySelector('#authBtn')?.addEventListener('click',()=>state.session?openUserMenu():openAuth());document.querySelectorAll('[data-event-clock-adjust]').forEach(b=>b.onclick=()=>{adjustEventClock(Number(b.dataset.eventClockAdjust));render()});document.querySelectorAll('[data-event-timer]').forEach(b=>b.onclick=()=>{b.dataset.eventTimer==='reset'?resetEventTimer():toggleEventTimer()});document.querySelectorAll('[data-event-half]').forEach(b=>b.onclick=()=>{if(b.disabled)return;const nextHalf=b.dataset.eventHalf;if(state.eventHalf===nextHalf)return;const wasRunning=!!state.eventTimerStartedAt;state.eventHalf=nextHalf;state.eventClockSeconds=0;stopEventTicker();state.eventTimerStartedAt=wasRunning?new Date().toISOString():null;render()});
-  const fillEventPlayers=()=>{const team=document.querySelector('#eventTeam')?.value||'';const suspendedIds=new Set((state.lineups||[]).filter(l=>l.match_id===state.selectedMatch?.id&&l.status==='suspenso').map(l=>String(l.player_id)));const ps=state.players.filter(p=>p.team_id===team&&!suspendedIds.has(String(p.id))).sort((a,b)=>(Number(a.shirt_number)||999)-(Number(b.shirt_number)||999));const opts='<option value="">Selecione o atleta</option>'+ps.map(p=>`<option value="${p.id}">${p.shirt_number?`Nº ${p.shirt_number} - `:''}${esc(p.full_name||p.name)} - ${esc(teamName(p.team_id))}</option>`).join('');['#eventPlayer','#eventSubOut','#eventSubIn'].forEach(sel=>{const el=document.querySelector(sel);if(el)el.innerHTML=opts})};
+function bind(){document.querySelector('#gameRegistrationCreate')?.addEventListener('submit',async e=>{e.preventDefault();await submitGameRegistrationCreate(e.currentTarget)});document.querySelectorAll('.gameRegistrationJoin').forEach(f=>f.addEventListener('submit',async e=>{e.preventDefault();await submitGameRegistrationJoin(e.currentTarget)}));document.querySelectorAll('[data-referee-sort]').forEach(th=>th.addEventListener('click',()=>{const key=th.dataset.refereeSort;const prev=window.__ouroRefereeSort||{key:'name',dir:1};window.__ouroRefereeSort={key,dir:prev.key===key?-prev.dir:1};render();}));document.querySelectorAll('[data-athlete-list-sort]').forEach(th=>th.addEventListener('click',()=>{const key=th.dataset.athleteListSort;const prev=window.__ouroAthleteListSort||{key:'registration_number',dir:1};window.__ouroAthleteListSort={key,dir:prev.key===key?-prev.dir:1};render();}));document.querySelector('#youtubeSubmitForm')?.addEventListener('submit',submitYoutubeLink);document.querySelectorAll('[data-youtube-approve]').forEach(b=>b.onclick=()=>moderateYoutube(b.dataset.youtubeApprove,'approved'));document.querySelectorAll('[data-youtube-reject]').forEach(b=>b.onclick=()=>moderateYoutube(b.dataset.youtubeReject,'rejected'));document.querySelectorAll('[data-youtube-delete]').forEach(b=>b.onclick=()=>deleteYoutubeStream(b.dataset.youtubeDelete));document.querySelectorAll('[data-youtube-expand]').forEach(b=>b.addEventListener('click',async()=>{const host=document.getElementById('youtubePersistentPlayer');if(!host)return;try{if(document.fullscreenElement)await document.exitFullscreen();else if(host.requestFullscreen)await host.requestFullscreen();else toast('Tela cheia não é suportada neste navegador.','error')}catch(e){toast('Não foi possível ampliar o vídeo.','error')}}));document.querySelectorAll('[data-youtube-return]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();state.tab='ao_vivo';state.selectedMatch=null;render();requestAnimationFrame(()=>document.querySelector('.youtube-live-panel')?.scrollIntoView({behavior:'auto',block:'start'}));}));document.querySelectorAll('[data-open-match]').forEach(b=>{b.type='button';b.onclick=async e=>{e.preventDefault();e.stopImmediatePropagation();await openMatchFromButton(b.dataset.openMatch)}});document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=async()=>{await navigateFromLive(b.dataset.tab,null)});document.querySelectorAll('[data-live-match-voting]').forEach(b=>b.onclick=async()=>{const matchId=b.dataset.liveMatchVoting;await navigateFromLive('votacao',null);document.getElementById(`match-voting-${matchId}`)?.scrollIntoView({behavior:'smooth',block:'start'})});document.querySelectorAll('[data-tab-direct]').forEach(b=>b.onclick=async()=>{await navigateFromLive(b.dataset.tabDirect,null)});document.querySelector('#competitionSelector')?.addEventListener('change',e=>switchCompetition(e.target.value));document.querySelector('[data-new-competition]')?.addEventListener('click',()=>openCompetitionModal());document.querySelectorAll('[data-edit-competition]').forEach(b=>b.onclick=()=>openCompetitionModal(b.dataset.editCompetition));document.querySelectorAll('[data-select-competition]').forEach(b=>b.onclick=()=>switchCompetition(b.dataset.selectCompetition));document.querySelectorAll('[data-crud]').forEach(b=>b.onclick=()=>crudModal(b.dataset.crud));document.querySelectorAll('[data-edit-crud]').forEach(b=>b.onclick=()=>crudModal(b.dataset.editCrud,b.dataset.id));document.querySelectorAll('[data-delete-crud]').forEach(b=>b.onclick=()=>deleteCrud(b.dataset.deleteCrud,b.dataset.id));document.querySelectorAll('[data-delete-match]').forEach(b=>b.onclick=()=>deleteMatch(b.dataset.deleteMatch));document.querySelectorAll('[data-save-crud]').forEach(b=>b.onclick=()=>saveCrud(b.dataset.saveCrud,b.dataset.id));document.querySelector('#authBtn')?.addEventListener('click',()=>state.session?openUserMenu():openAuth());document.querySelectorAll('[data-event-clock-adjust]').forEach(b=>b.onclick=()=>{adjustEventClock(Number(b.dataset.eventClockAdjust));render()});document.querySelectorAll('[data-event-timer]').forEach(b=>b.onclick=()=>{b.dataset.eventTimer==='reset'?resetEventTimer():toggleEventTimer()});document.querySelectorAll('[data-event-half]').forEach(b=>b.onclick=()=>{if(b.disabled)return;const nextHalf=b.dataset.eventHalf;if(state.eventHalf===nextHalf)return;if(!window.confirm(`Confirma a troca para o ${nextHalf==='1T'?'1º':'2º'} tempo da ocorrência?`))return;const wasRunning=!!state.eventTimerStartedAt;state.eventHalf=nextHalf;state.eventClockSeconds=0;stopEventTicker();state.eventTimerStartedAt=wasRunning?new Date().toISOString():null;saveLiveRuntimeState();render()});
+  const fillEventPlayers=()=>{
+    const team=document.querySelector('#eventTeam')?.value||'';
+    const matchId=state.selectedMatch?.id;
+    const lineupStatus=new Map(Object.entries(getCurrentSubstitutionStatusMap(matchId)));
+    const ps=state.players.filter(p=>{
+      if(String(p.team_id)!==String(team))return false;
+      const status=lineupStatus.get(String(p.id));
+      return status==='titular'||status==='reserva';
+    }).sort((a,b)=>(Number(a.shirt_number)||999)-(Number(b.shirt_number)||999));
+    const option=(p)=>`<option value="${p.id}">${p.shirt_number?`Nº ${p.shirt_number} - `:''}${esc(p.full_name||p.name)} - ${esc(teamName(p.team_id))}</option>`;
+    const titulares=ps.filter(p=>lineupStatus.get(String(p.id))==='titular');
+    const reservas=ps.filter(p=>lineupStatus.get(String(p.id))==='reserva');
+    const outEl=document.querySelector('#eventSubOut');
+    const inEl=document.querySelector('#eventSubIn');
+    if(outEl)outEl.innerHTML='<option value="">Selecione o atleta titular</option>'+titulares.map(option).join('');
+    if(inEl)inEl.innerHTML='<option value="">Selecione o atleta reserva</option>'+reservas.map(option).join('');
+    const normalEl=document.querySelector('#eventPlayer');
+    if(normalEl)normalEl.innerHTML='<option value="">Selecione o atleta</option>'+ps.map(option).join('');
+  };
   document.querySelector('#eventTeam')?.addEventListener('change',fillEventPlayers);fillEventPlayers();
   document.querySelectorAll('[data-event-type]').forEach(btn=>btn.onclick=()=>{if(btn.disabled)return;const type=btn.dataset.eventType;state.eventType=type;const sel=document.querySelector('#eventType');if(sel)sel.value=type;document.querySelectorAll('[data-event-type]').forEach(x=>x.classList.toggle('selected',x.dataset.eventType===type));const sub=document.querySelector('#substitutionPlayers'),normal=document.querySelector('#normalEventPlayer');const isSub=type==='substituicao';if(sub)sub.style.display=isSub?'grid':'none';if(normal)normal.style.display=isSub?'none':'block';fillEventPlayers()});
 const eventButtons=[...document.querySelectorAll('[data-action="event"]')];eventButtons.slice(1).forEach(b=>b.remove());
-  document.querySelectorAll('[data-action]').forEach(b=>b.onclick=async()=>{const a=b.dataset.action;if(a==='start1')await startHalf('1T');if(a==='start2')await startHalf('2T');if(a==='pause')await pause();if(a==='resetMatchClock')await resetMatchClock();if(a==='finish')await finishMatch();if(a==='event')await addEvent();if(a==='sub')await addSub();if(a==='saveLineup')await saveLineup();if(a==='saveScoreCorrection')await saveScoreCorrection()});document.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>vote(b.dataset.vote));document.querySelectorAll('[data-reopen-match]').forEach(b=>b.onclick=()=>reopenMatch(b.dataset.reopenMatch));document.querySelectorAll('[data-not-started]').forEach(b=>b.onclick=()=>markNotStarted(b.dataset.notStarted));document.querySelectorAll('[data-sponsor-new]').forEach(b=>b.onclick=()=>sponsorModal());document.querySelectorAll('[data-sponsor-edit]').forEach(b=>b.onclick=()=>sponsorModal(b.dataset.sponsorEdit));document.querySelectorAll('[data-sponsor-delete]').forEach(b=>b.onclick=()=>deleteSponsor(b.dataset.sponsorDelete));document.querySelectorAll('[data-media-new]').forEach(b=>b.onclick=()=>mediaModal());document.querySelectorAll('[data-media-delete]').forEach(b=>b.onclick=()=>deleteMedia(b.dataset.mediaDelete));document.querySelectorAll('[data-event-edit]').forEach(b=>b.onclick=()=>{state.editingEventId=b.dataset.eventEdit;render()});document.querySelectorAll('[data-event-delete]').forEach(b=>b.onclick=()=>deleteEvent(b.dataset.eventDelete));document.querySelectorAll('[data-event-save]').forEach(b=>b.onclick=()=>saveEventInline(b.dataset.eventSave));document.querySelectorAll('[data-event-update]').forEach(b=>b.onclick=()=>updateEvent(b.dataset.eventUpdate));document.querySelectorAll('[data-event-edit-cancel]').forEach(b=>b.onclick=()=>{state.editingEventId=null;render()});document.querySelectorAll('[data-public-vote]').forEach(b=>b.onclick=()=>submitPublicVote(b.dataset.publicVoteType,b.dataset.publicVote,b));document.querySelectorAll('[data-vote-search]').forEach(input=>{input.oninput=()=>{const type=input.dataset.voteSearch||'',q=String(input.value||'').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim(),list=document.querySelector(`[data-vote-list=\"${type}\"]`),empty=document.querySelector(`[data-vote-search-empty=\"${type}\"]`),rows=list?[...list.querySelectorAll('[data-public-vote]')]:[];let visible=0;rows.forEach(row=>{const hay=String(row.dataset.voteSearchText||'');const match=!q||hay.includes(q);row.dataset.searchHidden=match?'0':'1';if(match)visible++});if(empty)empty.hidden=visible>0||!q;};});document.querySelectorAll('[data-vote-search-clear]').forEach(btn=>btn.onclick=()=>{const input=document.querySelector(`[data-vote-search=\"${btn.dataset.voteSearchClear}\"]`);if(input){input.value='';input.dispatchEvent(new Event('input'));input.focus();}});document.querySelectorAll('[data-report]').forEach(b=>b.onclick=async()=>{state.reportType=b.dataset.report;state.reportMatchId=null;render();if(b.dataset.report==='sumula'&&state.matches.length){await loadReportMatch(state.matches[0].id)}});document.querySelector('#reportMatchSelect')?.addEventListener('change',e=>loadReportMatch(e.target.value));bindAthleteReportFilters();bindCartoesReportFilters();document.querySelector('[data-sponsor-save]')?.addEventListener('click',e=>saveSponsor(e.target.dataset.sponsorSave||''));document.querySelector('[data-media-save]')?.addEventListener('click',saveMedia);document.querySelector('[data-configure-competition]')?.addEventListener('click',openCompetitionConfig);document.querySelector('[data-report-print]')?.addEventListener('click',()=>window.print());document.querySelectorAll('[data-player-data]').forEach(b=>b.onclick=()=>playerDataModal(b.dataset.playerData));document.querySelectorAll('[data-lineup-present]').forEach(cb=>cb.onchange=()=>{const row=cb.closest('[data-player-row]');const btn=row?.querySelector('[data-lineup-status]');if(btn&&!cb.checked){btn.dataset.status='nao_compareceu';btn.textContent='Ausente';btn.className='statusbtn status-nao_compareceu';}else if(btn&&cb.checked&&btn.dataset.status==='nao_compareceu'){btn.dataset.status='reserva';btn.textContent='Reserva';btn.className='statusbtn status-reserva';}row?.classList.toggle('is-present',cb.checked);row?.classList.toggle('is-absent',!cb.checked);updateLineupCounts(row?.closest('.lineupteam'))});}
+  document.querySelectorAll('[data-action]').forEach(b=>b.onclick=async()=>{const a=b.dataset.action;if(a==='start1')await startHalf('1T');if(a==='start2')await startHalf('2T');if(a==='pause')await pause();if(a==='resetMatchClock')await resetMatchClock();if(a==='finish')await finishMatch();if(a==='event')await addEvent();if(a==='sub')await addSub();if(a==='saveLineup')await saveLineup();if(a==='saveScoreCorrection')await saveScoreCorrection()});document.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>vote(b.dataset.vote));
+  document.querySelectorAll('[data-copa-config]').forEach(b=>b.onclick=()=>openCopaConfig(b.dataset.copaConfig));
+  document.querySelectorAll('[data-copa-submit]').forEach(b=>b.onclick=()=>submitCopaSelection(b.dataset.copaSubmit));
+  document.querySelectorAll('input[name^="copa-"]').forEach(i=>i.onchange=()=>{const t=i.name.slice(5),checked=[...document.querySelectorAll(`input[name="copa-${t}"]:checked`)],n=checked.length,g=checked.filter(x=>x.dataset.copaGoalkeeper==='1').length,l=document.querySelector(`[data-copa-count="${t}"]`);if(i.checked&&i.dataset.copaGoalkeeper==='1'&&g>1){i.checked=false;toast('É permitido selecionar somente 1 goleiro por seleção.','error');return;}if(l)l.textContent=`${n} de 11 selecionados · ${g}/1 goleiro`;document.querySelector(`[data-copa-submit="${t}"]`)?.toggleAttribute('disabled',n!==11||g!==1)});document.querySelectorAll('[data-reopen-match]').forEach(b=>b.onclick=()=>reopenMatch(b.dataset.reopenMatch));document.querySelectorAll('[data-not-started]').forEach(b=>b.onclick=()=>markNotStarted(b.dataset.notStarted));document.querySelectorAll('[data-sponsor-new]').forEach(b=>b.onclick=()=>sponsorModal());document.querySelectorAll('[data-sponsor-edit]').forEach(b=>b.onclick=()=>sponsorModal(b.dataset.sponsorEdit));document.querySelectorAll('[data-sponsor-delete]').forEach(b=>b.onclick=()=>deleteSponsor(b.dataset.sponsorDelete));document.querySelectorAll('[data-media-new]').forEach(b=>b.onclick=()=>mediaModal());document.querySelectorAll('[data-media-delete]').forEach(b=>b.onclick=()=>deleteMedia(b.dataset.mediaDelete));document.querySelector('[data-public-media-submit]')?.addEventListener('click',submitPublicMedia);document.querySelectorAll('[data-media-approve]').forEach(b=>b.onclick=()=>moderateMedia(b.dataset.mediaApprove,true));document.querySelectorAll('[data-media-reject]').forEach(b=>b.onclick=()=>moderateMedia(b.dataset.mediaReject,false));document.querySelectorAll('[data-event-edit]').forEach(b=>b.onclick=()=>{state.editingEventId=b.dataset.eventEdit;render()});document.querySelectorAll('[data-event-delete]').forEach(b=>b.onclick=()=>deleteEvent(b.dataset.eventDelete));document.querySelectorAll('[data-event-save]').forEach(b=>b.onclick=()=>saveEventInline(b.dataset.eventSave));document.querySelectorAll('[data-event-update]').forEach(b=>b.onclick=()=>updateEvent(b.dataset.eventUpdate));document.querySelectorAll('[data-event-edit-cancel]').forEach(b=>b.onclick=()=>{state.editingEventId=null;render()});document.querySelectorAll('[data-public-vote]').forEach(b=>b.onclick=()=>submitPublicVote(b.dataset.publicVoteType,b.dataset.publicVote,b));document.querySelectorAll('[data-vote-search]').forEach(input=>{input.oninput=()=>{const type=input.dataset.voteSearch||'',q=String(input.value||'').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim(),list=document.querySelector(`[data-vote-list=\"${type}\"]`),empty=document.querySelector(`[data-vote-search-empty=\"${type}\"]`),rows=list?[...list.querySelectorAll('[data-public-vote]')]:[];let visible=0;rows.forEach(row=>{const hay=String(row.dataset.voteSearchText||'');const match=!q||hay.includes(q);row.dataset.searchHidden=match?'0':'1';if(match)visible++});if(empty)empty.hidden=visible>0||!q;};});document.querySelectorAll('[data-vote-search-clear]').forEach(btn=>btn.onclick=()=>{const input=document.querySelector(`[data-vote-search=\"${btn.dataset.voteSearchClear}\"]`);if(input){input.value='';input.dispatchEvent(new Event('input'));input.focus();}});document.querySelectorAll('[data-report]').forEach(b=>b.onclick=async()=>{state.reportType=b.dataset.report;state.reportMatchId=null;render();if(b.dataset.report==='sumula'&&state.matches.length){await loadReportMatch(state.matches[0].id)}});document.querySelector('#reportMatchSelect')?.addEventListener('change',e=>loadReportMatch(e.target.value));bindAthleteReportFilters();bindCartoesReportFilters();bindVoteBankColumnSorting();document.querySelector('[data-sponsor-save]')?.addEventListener('click',e=>saveSponsor(e.target.dataset.sponsorSave||''));document.querySelector('[data-media-save]')?.addEventListener('click',saveMedia);document.querySelector('[data-configure-competition]')?.addEventListener('click',openCompetitionConfig);document.querySelector('[data-report-print]')?.addEventListener('click',printCurrentReportV65);document.querySelectorAll('[data-player-data]').forEach(b=>b.onclick=()=>playerDataModal(b.dataset.playerData));document.querySelectorAll('[data-save-match-shirt]').forEach(b=>b.onclick=()=>saveMatchShirtNumber(b.dataset.saveMatchShirt));document.querySelectorAll('[data-lineup-present]').forEach(cb=>cb.onchange=()=>{const row=cb.closest('[data-player-row]');const btn=row?.querySelector('[data-lineup-status]');if(btn&&!cb.checked){btn.dataset.status='nao_compareceu';btn.textContent='Ausente';btn.className='statusbtn status-nao_compareceu';}else if(btn&&cb.checked&&btn.dataset.status==='nao_compareceu'){btn.dataset.status='reserva';btn.textContent='Reserva';btn.className='statusbtn status-reserva';}row?.classList.toggle('is-present',cb.checked);row?.classList.toggle('is-absent',!cb.checked);updateLineupCounts(row?.closest('.lineupteam'));state.lineupDirty=true});}
 
 function moderatorEmail(username){return `${String(username||'').trim().toLowerCase().replace(/[^a-z0-9._-]/g,'')}@moderadores.ouroprata.local`}
 async function moderatorSignup(){
@@ -2162,7 +3777,7 @@ function moderatorsView(){
       <div class="moderator-card"><h3>Entrar como moderador</h3><p class="muted">Use o usuário e a senha já aprovados.</p><input id="moderatorLoginUsername" placeholder="Usuário"><input id="moderatorLoginPassword" type="password" placeholder="Senha"><button class="secondary wide" data-moderator-login>Entrar</button></div>
     </div>`:''}
     ${admin?`<div class="panel"><div class="panelhead"><div><h3>Aprovação de moderadores</h3><span class="muted">${pending.length} pendente(s)</span></div></div>
-      ${state.moderatorRequests.length?`<div class="tablewrap"><table><tr><th>Usuário</th><th>Cadastro</th><th>Status</th><th>Ação</th></tr>${state.moderatorRequests.map(x=>`<tr><td><b>${esc(x.username)}</b></td><td>${fmtDate(x.created_at)}</td><td>${x.approved?'APROVADO':'PENDENTE'}</td><td>${x.approved?'—':`<button class="smallbtn primary" data-moderator-approve="${x.id}">✅ Aprovar</button>`}</td></tr>`).join('')}</table></div>`:'<div class="empty">Nenhum cadastro de moderador.</div>'}
+      ${state.moderatorRequests.length?`<div class="tablewrap"><table><tr><th>Usuário</th><th>Cadastro</th><th>Status</th><th>Ação</th></tr>${state.moderatorRequests.map(x=>`<tr><td><b>${esc(x.username)}</b></td><td>${fmtDate(x.criado_em)}</td><td>${x.approved?'APROVADO':'PENDENTE'}</td><td>${x.approved?'—':`<button class="smallbtn primary" data-moderator-approve="${x.id}">✅ Aprovar</button>`}</td></tr>`).join('')}</table></div>`:'<div class="empty">Nenhum cadastro de moderador.</div>'}
     </div>`:''}
     ${logged&&own?.approved?`<div class="notice">🔒 <b>Permissão do moderador:</b> pode alterar somente os dados da aba <b>Ao vivo</b>. As demais abas permanecem somente para consulta. Após o encerramento da partida, as alterações ficam bloqueadas.</div>`:''}
     ${!logged?'<div class="notice">Faça o cadastro ou entre como moderador nesta tela.</div>':''}
@@ -2187,12 +3802,19 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-moderator-password]')){openModeratorPasswordModal();return}
   if(t.matches('[data-moderator-save-password]')){await changeModeratorPassword();return}
   if(t.matches('[data-save-competition]')){await saveCompetition(t.dataset.saveCompetition||'');return}
+  if(t.matches('[data-copa-save]')){e.preventDefault();await saveCopaConfig(t.dataset.copaSave);return}
+  if(t.matches('[data-copa-reset]')){e.preventDefault();await resetCopaSelectionVotes();return}
+  if(t.matches('[data-match-voting-config]')){openMatchVotingConfig(t.dataset.matchVotingConfig);return}
+  if(t.matches('[data-match-voting-save]')){await saveMatchVotingConfig(t.dataset.matchVotingSave);return}
+  if(t.matches('[data-match-voting-reset]')){await resetMatchVotes(t.dataset.matchVotingReset);return}
+  if(t.matches('[data-match-vote]')){await submitMatchPublicVote(t.dataset.matchVote,t.dataset.matchVoteTeam);return}
+  if(t.matches('[data-match-admin-vote]')){await submitMatchAdminVote(t.dataset.matchAdminVote,t.dataset.matchAdminVoteTeam);return}
   if(t.matches('[data-voting-config]')){openVotingConfig();return}
   if(t.matches('[data-voting-config-save]')){await saveVotingConfig();return}
   if(t.matches('[data-voting-reset]')){await resetPublicVoting();return}
   if(t.matches('[data-db-refresh]')){await loadCompetitionData();render();toast('Banco de dados atualizado.','ok');return}
   if(t.matches('[data-db-export]')){await exportDatabaseSnapshot();return}
-  if(t.matches('[data-db-tab]')){const tab=t.dataset.dbTab;if(tab==='votacao_campeonato'||tab==='votacao_final'){state.tab='relatorios';state.reportType=tab}else if(tab==='sumula'){state.tab='relatorios';state.reportType='sumula'}else if(tab==='cartoes'){state.tab='relatorios';state.reportType='cartoes'}else{state.tab=tab;state.reportType=null}render();return}
+  if(t.matches('[data-db-tab]')){const tab=t.dataset.dbTab;let target=''+tab,rt=null;if(tab==='votacao_final'||tab==='votos_partidas'||tab==='votos_atletas'){target='relatorios';rt=tab}else if(tab==='sumula'){target='relatorios';rt='sumula'}else if(tab==='cartoes'){target='relatorios';rt='cartoes'}if(!(await navigateFromLive(target,rt)))return;return}
   if(t.matches('[data-sponsor-save]')){await saveSponsor(t.dataset.sponsorSave||'');return}
   if(t.matches('[data-media-save]')){await saveMedia();return}
   if(t.matches('[data-open-match]')){e.preventDefault();e.stopPropagation();await openMatchFromButton(t.dataset.openMatch);return}
@@ -2200,6 +3822,8 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-phase-add]')){const list=document.querySelector('#phaseList');if(list)list.insertAdjacentHTML('beforeend',phaseRow({name:'',type:'classificatoria'},document.querySelectorAll('[data-phase-row]').length));return}
   if(t.matches('[data-phase-remove]')){t.closest('[data-phase-row]')?.remove();return}
   if(t.matches('[data-phase-save]')){await saveCompetitionConfig();return}
+  if(t.matches('[data-generate-groups]')){openGroupGamesModal();return}
+  if(t.matches('[data-generate-groups-confirm]')){await generateGroupGames();return}
   if(t.matches('[data-new-phase]')){openPhaseModal();return}
   if(t.matches('[data-phase-create]')){await createPhaseGames();return}
   if(t.matches('[data-lineup-status]')){lineupStatusModal(t.dataset.lineupStatus);return}
@@ -2221,6 +3845,7 @@ document.addEventListener('click',async e=>{
         cb.disabled=st==='suspenso'||!canLiveOperate()||state.selectedMatch?.status==='encerrado';
       }
       updateLineupCounts(btn.closest('.lineupteam'));
+      state.lineupDirty=true;
     }
     document.querySelector('#lineupStatusModal')?.remove();
     return;
@@ -2228,7 +3853,7 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-score-inc]')){await adjustScore(t.dataset.scoreInc,1);return}
   if(t.matches('[data-score-dec]')){await adjustScore(t.dataset.scoreDec,-1);return}
   if(t.matches('[data-minute-adjust]')){await adjustMinute(Number(t.dataset.minuteAdjust));return}
-  if(t.matches('[data-classification]')){state.tab=t.dataset.classification==='grupo'?'grupos':'classificacao';render();return}
+  if(t.matches('[data-classification]')){const target=t.dataset.classification==='grupo'?'grupos':'classificacao';if(!(await navigateFromLive(target,null)))return;return}
   if(t.matches('[data-toggle-auth]')){state.authMode=state.authMode==='login'?'signup':'login';document.querySelector('#authModal')?.remove();openAuth();return}
 });
 
@@ -2246,3 +3871,20 @@ document.addEventListener('change',async e=>{
 supabase.auth.onAuthStateChange(async()=>{setTimeout(load,0)})
 subscribe()
 load()
+
+
+/* OURO E PRATA V44 — estilos da votação por partida */
+function ensureMatchVotingStylesV43(){
+ if(document.getElementById('matchVotingStylesV46'))return;
+ const st=document.createElement('style');st.id='matchVotingStylesV46';st.textContent=`
+ .match-voting-list{display:grid;gap:16px}.match-voting-card{border:1px solid var(--line,#dce7e1);border-radius:12px;padding:16px;background:#fff}
+ .match-voting-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}.match-voting-head h3{margin:0 0 5px}
+ .match-voting-teams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}
+ .match-vote-team{border:1px solid #e0e8e3;border-radius:10px;padding:12px;background:#f8fbf9;min-width:0}
+ .match-vote-team h4{margin:0 0 10px}.match-vote-player{display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid #e7eee9;font-size:14px}
+ .match-vote-player input{width:auto;flex-shrink:0}.match-vote-player>span{flex:1}.match-vote-team button{margin-top:10px;width:100%}
+ .match-vote-count{font-size:12px;white-space:nowrap;color:var(--muted,#64748b)}.match-vote-total{font-size:12px;font-weight:500;margin-left:6px;color:var(--muted,#64748b)}
+ @media(max-width:700px){.match-voting-teams{grid-template-columns:1fr}.match-voting-card{padding:11px}}
+ `;document.head.appendChild(st);
+}
+ensureMatchVotingStylesV43();
