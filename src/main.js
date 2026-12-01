@@ -1,4 +1,4 @@
-/* OURO E PRATA V128 — CORREÇÃO DA EXIBIÇÃO E ROTA DA ABA FINANCEIRO DA COPA. Base: V127. */
+/* OURO E PRATA V129 — CORREÇÃO DO ERRO DE SINTAXE QUE IMPEDIA O BUILD NA VERCEL. Base: V128. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -129,10 +129,12 @@ async function updateSiteAccessCount(){
 async function load(){
   // V53: mantém a aba atual após atualizar/recarregar a página.
   const validTabs=['dashboard','campeonatos','jogos','ao_vivo','times','atletas','arbitragem','grupos','classificacao','patrocinadores','financeiro','midia','relatorios','votacao','selecao_copa','banco_dados','moderadores','inscricoes_jogos','qrcode_votacao'];
-  const requestedTab=new URLSearchParams(window.location.search).get('aba');\n  const savedTab=localStorage.getItem('ouro_prata_active_tab_v53');
+  const requestedTab=new URLSearchParams(window.location.search).get('aba');
+  const savedTab=localStorage.getItem('ouro_prata_active_tab_v53');
   const savedReportType=localStorage.getItem('ouro_prata_report_type_v53');
   const savedMatchId=localStorage.getItem('ouro_prata_selected_match_v53');
-  if(requestedTab && validTabs.includes(requestedTab)) state.tab=requestedTab;\n  else if(savedTab && validTabs.includes(savedTab)) state.tab=savedTab;
+  if(requestedTab && validTabs.includes(requestedTab)) state.tab=requestedTab;
+  else if(savedTab && validTabs.includes(savedTab)) state.tab=savedTab;
   if(state.tab==='relatorios' && savedReportType) state.reportType=savedReportType;
   state.loading=true
   await updateSiteAccessCount()
