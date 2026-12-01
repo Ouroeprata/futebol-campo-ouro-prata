@@ -1,4 +1,4 @@
-/* OURO E PRATA V134 — MELHORIAS NO LAYOUT E NA IMPRESSÃO DO FINANCEIRO. Base: V133. */
+/* OURO E PRATA V135 — MELHORIAS NO LAYOUT E NA IMPRESSÃO DO FINANCEIRO. Base: V133. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -782,8 +782,94 @@ function ensureFinanceLayoutStyles(){
   document.head.appendChild(st);
 }
 
+
+function ensureFinancePrintV135(){
+  if(document.getElementById('financePrintV135'))return;
+  const st=document.createElement('style');st.id='financePrintV135';st.textContent=`
+/* V135 — impressão exclusiva do Financeiro da Copa */
+@page { size: A4 landscape; margin: 8mm; }
+@media print {
+  body.finance-print-mode { background:#fff!important; color:#172b22!important; }
+  body.finance-print-mode aside,
+  body.finance-print-mode .app-header,
+  body.finance-print-mode .finance-action,
+  body.finance-print-mode [data-finance-new],
+  body.finance-print-mode [data-finance-edit],
+  body.finance-print-mode [data-finance-delete],
+  body.finance-print-mode [data-finance-print],
+  body.finance-print-mode .finance-actions-col,
+  body.finance-print-mode .finance-actions-col,
+  body.finance-print-mode button,
+  body.finance-print-mode .sidefoot { display:none!important; }
+  body.finance-print-mode .layout,
+  body.finance-print-mode .layout>main,
+  body.finance-print-mode main,
+  body.finance-print-mode .finance-root {
+    display:block!important; width:100%!important; max-width:none!important;
+    min-width:0!important; margin:0!important; padding:0!important;
+    border:0!important; border-radius:0!important; box-shadow:none!important;
+    overflow:visible!important; background:#fff!important;
+  }
+  body.finance-print-mode .finance-root { font-family:Arial,sans-serif!important; }
+  body.finance-print-mode .finance-heading { margin:0 0 5mm!important; padding:0 0 3mm!important; }
+  body.finance-print-mode .finance-heading h2 { font-size:19pt!important; }
+  body.finance-print-mode .finance-heading p { font-size:9pt!important; margin-top:2mm!important; }
+  body.finance-print-mode .finance-competition-print { font-size:9pt!important; }
+  body.finance-print-mode .finance-root > div[style*="grid-template-columns"] {
+    display:grid!important; grid-template-columns:repeat(3,minmax(0,1fr))!important;
+    gap:3mm!important; margin-top:3mm!important;
+  }
+  body.finance-print-mode .finance-root > div[style*="linear-gradient"] {
+    margin:0 0 3mm!important; padding:2.5mm 3mm!important; font-size:11pt!important;
+  }
+  body.finance-print-mode .finance-root > div[style*="justify-content:space-between"] {
+    margin:4mm 0 2mm!important; padding:2mm 3mm!important;
+  }
+  body.finance-print-mode .finance-report-card {
+    margin:0 0 4mm!important; border-radius:2mm!important;
+    overflow:visible!important; break-inside:auto!important; page-break-inside:auto!important;
+  }
+  body.finance-print-mode .finance-report-head {
+    padding:2mm 3mm!important; font-size:9pt!important;
+    break-after:avoid!important; page-break-after:avoid!important;
+  }
+  body.finance-print-mode .finance-table-scroll {
+    overflow:visible!important; width:100%!important;
+  }
+  body.finance-print-mode .finance-table {
+    width:100%!important; min-width:0!important; table-layout:fixed!important;
+    border-collapse:collapse!important; font-size:8pt!important;
+  }
+  body.finance-print-mode .finance-table th,
+  body.finance-print-mode .finance-table td {
+    padding:1.5mm 2mm!important; font-size:8pt!important;
+    line-height:1.15!important; white-space:normal!important;
+    overflow-wrap:anywhere!important; border-bottom:0.2mm solid #d9e3dd!important;
+  }
+  body.finance-print-mode .finance-table th:nth-child(1),
+  body.finance-print-mode .finance-table td:nth-child(1) { width:13%!important; }
+  body.finance-print-mode .finance-table th:nth-child(2),
+  body.finance-print-mode .finance-table td:nth-child(2) { width:28%!important; }
+  body.finance-print-mode .finance-table th:nth-child(3),
+  body.finance-print-mode .finance-table td:nth-child(3) { width:24%!important; }
+  body.finance-print-mode .finance-table th:nth-child(4),
+  body.finance-print-mode .finance-table td:nth-child(4) { width:15%!important; }
+  body.finance-print-mode .finance-table th:nth-child(5),
+  body.finance-print-mode .finance-table td:nth-child(5) { width:20%!important; text-align:right!important; }
+  body.finance-print-mode .finance-table tr { break-inside:avoid!important; page-break-inside:avoid!important; }
+  body.finance-print-mode .finance-root > div:last-child {
+    margin-top:3mm!important; padding:2mm 3mm!important; font-size:8pt!important;
+  }
+  body.finance-print-mode * {
+    -webkit-print-color-adjust:exact!important; print-color-adjust:exact!important;
+  }
+}
+`;
+  document.head.appendChild(st);
+}
+
 function financeView(){
-  ensureFinanceLayoutStyles();
+  ensureFinanceLayoutStyles();ensureFinancePrintV135();
   if(!isAdmin())return `<section class="panel"><h2>Acesso restrito</h2><p class="muted">Somente o administrador pode consultar e administrar o financeiro da Copa.</p></section>`;
   const rows=state.financeEntries||[];
   const received=rows.filter(x=>x.entry_type==='income'&&(x.status||'settled')==='settled');
@@ -3963,7 +4049,14 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-db-refresh]')){await loadCompetitionData();render();toast('Banco de dados atualizado.','ok');return}
   if(t.matches('[data-db-export]')){await exportDatabaseSnapshot();return}
   if(t.matches('[data-db-tab]')){const tab=t.dataset.dbTab;let target=''+tab,rt=null;if(tab==='votacao_final'||tab==='votos_partidas'||tab==='votos_atletas'){target='relatorios';rt=tab}else if(tab==='sumula'){target='relatorios';rt='sumula'}else if(tab==='cartoes'){target='relatorios';rt='cartoes'}if(!(await navigateFromLive(target,rt)))return;return}
-  if(t.matches('[data-finance-print]')){window.print();return}
+  if(t.matches('[data-finance-print]')){
+    document.body.classList.add('finance-print-mode');
+    const cleanup=()=>{document.body.classList.remove('finance-print-mode');window.removeEventListener('afterprint',cleanup)};
+    window.addEventListener('afterprint',cleanup);
+    window.print();
+    setTimeout(()=>{if(document.body.classList.contains('finance-print-mode'))cleanup()},1200);
+    return
+  }
   if(t.matches('[data-finance-new]')){financeModal();return}
   if(t.matches('[data-finance-edit]')){financeModal(t.dataset.financeEdit);return}
   if(t.matches('[data-finance-save]')){await saveFinanceEntry(t.dataset.financeSave||'');return}
