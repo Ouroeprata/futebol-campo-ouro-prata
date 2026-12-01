@@ -1,4 +1,4 @@
-/* OURO E PRATA V136 — RELATÓRIO FINANCEIRO SEM VENCIMENTO E DESCRIÇÃO EM LINHA ÚNICA. Base: V135. */
+/* OURO E PRATA V137 — OCULTA A BARRA 'RELATÓRIOS FINANCEIROS' NA IMPRESSÃO. Base: V136. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -730,8 +730,8 @@ function sponsorsView(){return `<section class="panel"><div class="panelhead"><d
 function moneyBRL(value){return Number(value||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}
 
 function ensureFinanceLayoutStyles(){
-  if(document.getElementById('finance-layout-v136'))return;
-  const st=document.createElement('style');st.id='finance-layout-v136';
+  if(document.getElementById('finance-layout-v137'))return;
+  const st=document.createElement('style');st.id='finance-layout-v137';
   st.textContent=`
     .finance-root{color:#183b2b}
     .finance-root .finance-report-card{break-inside:avoid;page-break-inside:avoid}
@@ -807,7 +807,7 @@ function financeView(){
   ${metric('✓','Despesas pagas',paidTotal,{bg:'#f3f5f4',border:'#d8e0dc',color:'#475569'},`${paid.length} pagamento(s) realizado(s)`)}
   ${metric('▣','Saldo projetado',projected,{bg:'#eef7f2',border:'#b9d9c6',color:'#145c38'},'Inclui valores a receber e contas a pagar')}
   </div>
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px;padding:13px 16px;background:#f0f4f3;border-radius:12px"><div style="font-size:19px;font-weight:800;color:#183b2b">▥ Relatórios financeiros</div><button class="secondary" data-finance-print>▤ Imprimir / Salvar PDF</button></div>
+  <div class="finance-action" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px;padding:13px 16px;background:#f0f4f3;border-radius:12px"><div style="font-size:19px;font-weight:800;color:#183b2b">▥ Relatórios financeiros</div><button class="secondary" data-finance-print>▤ Imprimir / Salvar PDF</button></div>
   ${reportTable('Valores recebidos',received,'Nenhum valor recebido registrado.','🟢',{bg:'#eff8f0',border:'#d5ead8',color:'#176b35'})}
   ${reportTable('Valores a receber',receivable,'Nenhum valor pendente a receber.','🔵',{bg:'#eff6fd',border:'#d2e4f5',color:'#15518a'})}
   ${reportTable('Valores a pagar',payable,'Nenhuma conta pendente a pagar.','🔴',{bg:'#fff2f1',border:'#f3d6d3',color:'#a52d27'})}
