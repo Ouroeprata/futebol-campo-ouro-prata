@@ -1,4 +1,4 @@
-/* OURO E PRATA V132 — REFORMULAÇÃO VISUAL DO FINANCEIRO DA COPA. Base: V131. */
+/* OURO E PRATA V133 — CORREÇÃO DO SALVAMENTO FINANCEIRO E MIGRAÇÃO DA TABELA. Base: V132. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -791,7 +791,7 @@ async function saveFinanceEntry(id=''){
   const answer=await askConfirm(id?'Confirma alterar este lançamento financeiro?':'Confirma registrar este lançamento financeiro?');
   if(!answer)return;
   const res=id?await supabase.from('competition_finance_entries').update(row).eq('id',id).eq('competition_id',state.competition.id):await supabase.from('competition_finance_entries').insert(row);
-  if(res.error)return toast('Não foi possível salvar. Verifique se o SQL da V127 foi executado: '+res.error.message,'error');
+  if(res.error)return toast('Não foi possível salvar. Execute o SQL V133 no Supabase e aguarde a atualização do esquema: '+res.error.message,'error');
   document.querySelector('#financeModal')?.remove();
   const fr=await supabase.from('competition_finance_entries').select('*').eq('competition_id',state.competition.id).order('entry_date',{ascending:false}).order('created_at',{ascending:false});
   if(fr.error)return toast(fr.error.message,'error');
