@@ -1,4 +1,4 @@
-/* OURO E PRATA V139 — FINANCEIRO SEPARADO POR CAMPEONATO. Base: V138. */
+/* OURO E PRATA V140 — CAMPEONATO POR LANÇAMENTO FINANCEIRO. Base: V139. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -780,6 +780,7 @@ function financeModal(id=''){
   const type=item?.entry_type||'income';
   const pending=item?.status==='pending';
   document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="financeModal"><div class="modalbox"><button class="close" data-close>×</button><div class="eyebrow">FINANCEIRO DA COPA</div><h2>${item?'Alterar lançamento':'Novo lançamento'}</h2>
+  <label>Campeonato<select id="finCompetitionId" required>${(state.competitions||[]).map(c=>`<option value="${esc(c.id)}" ${String(c.id)===String(item?.competition_id||state.financeCompetitionId||state.competition?.id)?'selected':''}>${esc(c.name)}${c.season?` • ${esc(c.season)}`:''}</option>`).join('')}</select></label>
   <label>Tipo<select id="finType"><option value="income" ${type==='income'?'selected':''}>Valor recebido</option><option value="receivable" ${type==='receivable'?'selected':''}>Valor a receber</option><option value="expense" ${type==='expense'?'selected':''}>Despesa paga</option><option value="payable" ${type==='payable'?'selected':''}>Conta a pagar</option></select></label>
   <label>Situação<select id="finStatus"><option value="settled" ${!pending?'selected':''}>Recebido / Pago</option><option value="pending" ${pending?'selected':''}>Pendente</option></select></label>
   <label>Categoria<select id="finCategory"><option ${item?.category==='Patrocínio'?'selected':''}>Patrocínio</option><option ${item?.category==='Doação'?'selected':''}>Doação</option><option ${item?.category==='Inscrição'?'selected':''}>Inscrição</option><option ${item?.category==='Material esportivo'?'selected':''}>Material esportivo</option><option ${item?.category==='Arbitragem'?'selected':''}>Arbitragem</option><option ${item?.category==='Alimentação'?'selected':''}>Alimentação</option><option ${item?.category==='Premiação'?'selected':''}>Premiação</option><option ${item?.category==='Estrutura'?'selected':''}>Estrutura</option><option ${item?.category==='Transporte'?'selected':''}>Transporte</option><option ${item?.category==='Outros'?'selected':''}>Outros</option></select></label>
@@ -799,13 +800,13 @@ async function saveFinanceEntry(id=''){
   if(!description)return toast('Informe a descrição da movimentação.','error');
   if(!Number.isFinite(amount)||amount<=0)return toast('Informe um valor maior que zero.','error');
   if(!entryDate)return toast('Informe a data.','error');
-  const entryType=document.querySelector('#finType').value; const status=(entryType==='income'||entryType==='expense')?'settled':document.querySelector('#finStatus').value; const row={competition_id:state.financeCompetitionId||state.competition?.id,entry_type:entryType,status,due_date:document.querySelector('#finDueDate').value||null,settled_date:status==='settled'?entryDate:null,category:document.querySelector('#finCategory').value,description,related_party:document.querySelector('#finParty').value.trim()||null,entry_date:entryDate,amount,notes:document.querySelector('#finNotes').value.trim()||null,created_by:state.session.user.id};
+  const selectedCompetitionId=document.querySelector('#finCompetitionId')?.value; if(!selectedCompetitionId)return toast('Selecione o campeonato deste lançamento.','error'); const entryType=document.querySelector('#finType').value; const status=(entryType==='income'||entryType==='expense')?'settled':document.querySelector('#finStatus').value; const row={competition_id:selectedCompetitionId,entry_type:entryType,status,due_date:document.querySelector('#finDueDate').value||null,settled_date:status==='settled'?entryDate:null,category:document.querySelector('#finCategory').value,description,related_party:document.querySelector('#finParty').value.trim()||null,entry_date:entryDate,amount,notes:document.querySelector('#finNotes').value.trim()||null,created_by:state.session.user.id};
   const answer=await askConfirm(id?'Confirma alterar este lançamento financeiro?':'Confirma registrar este lançamento financeiro?');
   if(!answer)return;
-  const res=id?await supabase.from('competition_finance_entries').update(row).eq('id',id).eq('competition_id',state.financeCompetitionId||state.competition.id):await supabase.from('competition_finance_entries').insert(row);
+  const res=id?await supabase.from('competition_finance_entries').update(row).eq('id',id):await supabase.from('competition_finance_entries').insert(row);
   if(res.error)return toast('Não foi possível salvar. Execute o SQL V133 no Supabase e aguarde a atualização do esquema: '+res.error.message,'error');
   document.querySelector('#financeModal')?.remove();
-  const fr=await supabase.from('competition_finance_entries').select('*').eq('competition_id',state.financeCompetitionId||state.competition.id).order('entry_date',{ascending:false}).order('created_at',{ascending:false});
+  state.financeCompetitionId=selectedCompetitionId; const fr=await supabase.from('competition_finance_entries').select('*').eq('competition_id',selectedCompetitionId).order('entry_date',{ascending:false}).order('created_at',{ascending:false});
   if(fr.error)return toast(fr.error.message,'error');
   state.financeEntries=fr.data||[];render();toast('Movimentação financeira salva.');
 }
