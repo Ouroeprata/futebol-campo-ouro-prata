@@ -1,4 +1,4 @@
-/* OURO E PRATA V131 — FINANCEIRO: RECEBIDOS, A RECEBER, A PAGAR, RELATÓRIOS E SALDO; CORREÇÃO DO TÍTULO. Base: V130. */
+/* OURO E PRATA V132 — REFORMULAÇÃO VISUAL DO FINANCEIRO DA COPA. Base: V131. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -738,16 +738,28 @@ function financeView(){
   const sum=list=>list.reduce((s,x)=>s+Number(x.amount||0),0);
   const receivedTotal=sum(received), receivableTotal=sum(receivable), paidTotal=sum(paid), payableTotal=sum(payable);
   const balance=receivedTotal-paidTotal, projected=balance+receivableTotal-payableTotal;
-  const reportTable=(heading,list,empty)=>`<section class="panel" style="margin-top:16px"><h3>${heading} <span class="muted">(${list.length}) — ${moneyBRL(sum(list))}</span></h3><div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Data</th><th>Descrição</th><th>Pagador / Favorecido</th><th>Vencimento</th><th>Valor</th><th>Ações</th></tr></thead><tbody>${list.length?list.map(x=>`<tr><td>${esc(x.entry_date||'—').split('-').reverse().join('/')}</td><td>${esc(x.description||'—')}<small class="muted" style="display:block">${esc(x.category||'')}</small></td><td>${esc(x.related_party||'—')}</td><td>${esc(x.due_date||'—').split('-').reverse().join('/')}</td><td><b>${moneyBRL(x.amount)}</b></td><td><button class="smallbtn" data-finance-edit="${x.id}">Alterar</button> <button class="smallbtn" data-finance-delete="${x.id}">Excluir</button></td></tr>`).join(''):`<tr><td colspan="6" class="muted">${empty}</td></tr>`}</tbody></table></div></section>`;
-  return `<section class="panel"><div class="panelhead"><div><h2>💰 Financeiro da Copa</h2><p class="muted">Controle de valores recebidos, valores a receber, contas a pagar e saldo da competição selecionada.</p></div><button class="primary" data-finance-new>+ Novo lançamento</button></div>
-  <div class="grid4"><div class="stat-card"><span>Recebidos</span><strong>${moneyBRL(receivedTotal)}</strong></div><div class="stat-card"><span>A receber</span><strong>${moneyBRL(receivableTotal)}</strong></div><div class="stat-card"><span>A pagar</span><strong>${moneyBRL(payableTotal)}</strong></div><div class="stat-card"><span>Saldo atual</span><strong>${moneyBRL(balance)}</strong></div></div>
-  <div class="grid2" style="margin-top:12px"><div class="stat-card"><span>Despesas pagas</span><strong>${moneyBRL(paidTotal)}</strong></div><div class="stat-card"><span>Saldo projetado (inclui pendências)</span><strong>${moneyBRL(projected)}</strong></div></div>
-  <div class="panelhead" style="margin-top:20px"><h3>Relatórios financeiros</h3><button class="secondary" onclick="window.print()">🖨️ Imprimir relatórios</button></div>
-  ${reportTable('🟢 Valores recebidos',received,'Nenhum valor recebido registrado.')}
-  ${reportTable('🕒 Valores a receber',receivable,'Nenhum valor pendente a receber.')}
-  ${reportTable('🔴 Contas a pagar',payable,'Nenhuma conta pendente a pagar.')}
-  ${reportTable('✔️ Despesas pagas',paid,'Nenhuma despesa paga registrada.')}
-  <p class="muted" style="margin-top:12px">Saldo atual = recebidos − despesas pagas. Saldo projetado = saldo atual + valores a receber − contas a pagar. Os relatórios são separados por campeonato.</p></section>`;
+  const metric=(icon,label,value,tone,detail)=>`<div style="background:${tone.bg};border:1px solid ${tone.border};border-radius:16px;padding:18px 16px;min-width:0;box-shadow:0 2px 8px #102b1b0b"><div style="display:flex;align-items:center;gap:10px;color:${tone.color};font-weight:700"><span style="font-size:25px">${icon}</span><span>${label}</span></div><div style="font-size:clamp(20px,2.4vw,28px);font-weight:800;color:${tone.color};margin-top:12px;overflow-wrap:anywhere">${moneyBRL(value)}</div><div style="font-size:12px;color:#64748b;margin-top:5px">${detail}</div></div>`;
+  const reportTable=(heading,list,empty,icon,tone)=>`<section style="border:1px solid #e2e8e5;border-radius:14px;overflow:hidden;background:#fff;margin-top:16px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;background:${tone.bg};border-bottom:1px solid ${tone.border}"><div style="font-weight:800;color:${tone.color};font-size:16px">${icon} ${heading}</div><div style="font-weight:800;color:${tone.color}">${list.length} lançamento(s) · ${moneyBRL(sum(list))}</div></div><div style="overflow-x:auto"><table class="data-table" style="min-width:720px;width:100%"><thead><tr><th>Data</th><th>Descrição</th><th>Pagador / Favorecido</th><th>Vencimento</th><th>Valor</th><th>Ações</th></tr></thead><tbody>${list.length?list.map(x=>`<tr><td>${esc(x.entry_date||'—').split('-').reverse().join('/')}</td><td><b>${esc(x.description||'—')}</b><small class="muted" style="display:block">${esc(x.category||'')}</small></td><td>${esc(x.related_party||'—')}</td><td>${esc(x.due_date||'—').split('-').reverse().join('/')}</td><td><b>${moneyBRL(x.amount)}</b></td><td><button class="smallbtn" data-finance-edit="${x.id}">Alterar</button> <button class="smallbtn" data-finance-delete="${x.id}">Excluir</button></td></tr>`).join(''):`<tr><td colspan="6" style="padding:22px;text-align:center;color:#64748b">${empty}</td></tr>`}</tbody></table></div></section>`;
+  return `<section style="max-width:1240px;margin:0 auto;padding:clamp(12px,2.5vw,28px);background:#fff;border:1px solid #e1eae4;border-radius:20px;box-shadow:0 8px 28px #123b2410">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:22px"><div><div style="font-size:12px;letter-spacing:1.5px;font-weight:800;color:#138044;margin-bottom:7px">GESTÃO FINANCEIRA</div><h2 style="font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0;color:#103b27">💰 Financeiro da Copa</h2><p style="margin:9px 0 0;color:#64748b;max-width:680px">Acompanhe patrocínios, receitas, compromissos e despesas da competição selecionada.</p></div><button class="primary" data-finance-new style="padding:12px 18px;border-radius:12px;font-weight:800;white-space:nowrap">＋ Novo lançamento</button></div>
+  <div style="background:linear-gradient(110deg,#075b35,#087b45);color:white;border-radius:14px;padding:13px 17px;font-size:17px;font-weight:800;margin-bottom:14px">▤ Resumo financeiro</div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px">
+  ${metric('↙','Recebidos',receivedTotal,{bg:'#eaf7ed',border:'#a9d8b2',color:'#176b35'},`${received.length} lançamento(s) confirmados`)}
+  ${metric('◷','A receber',receivableTotal,{bg:'#edf6ff',border:'#b6d5f2',color:'#15518a'},`${receivable.length} valor(es) pendente(s)`)}
+  ${metric('↗','A pagar',payableTotal,{bg:'#fff0ef',border:'#f0c0bd',color:'#a52d27'},`${payable.length} conta(s) pendente(s)`)}
+  ${metric('⚖','Saldo atual',balance,{bg:'#eaf7ed',border:'#a9d8b2',color:'#176b35'},'Recebidos menos despesas pagas')}
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:12px">
+  ${metric('✓','Despesas pagas',paidTotal,{bg:'#f3f5f4',border:'#d8e0dc',color:'#475569'},`${paid.length} pagamento(s) realizado(s)`)}
+  ${metric('▣','Saldo projetado',projected,{bg:'#eef7f2',border:'#b9d9c6',color:'#145c38'},'Inclui valores a receber e contas a pagar')}
+  </div>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px;padding:13px 16px;background:#f0f4f3;border-radius:12px"><div style="font-size:19px;font-weight:800;color:#183b2b">▥ Relatórios financeiros</div><button class="secondary" onclick="window.print()">▤ Imprimir relatórios</button></div>
+  ${reportTable('Valores recebidos',received,'Nenhum valor recebido registrado.','🟢',{bg:'#eff8f0',border:'#d5ead8',color:'#176b35'})}
+  ${reportTable('Valores a receber',receivable,'Nenhum valor pendente a receber.','🔵',{bg:'#eff6fd',border:'#d2e4f5',color:'#15518a'})}
+  ${reportTable('Valores a pagar',payable,'Nenhuma conta pendente a pagar.','🔴',{bg:'#fff2f1',border:'#f3d6d3',color:'#a52d27'})}
+  ${reportTable('Despesas pagas',paid,'Nenhuma despesa paga registrada.','⚪',{bg:'#f4f6f5',border:'#e0e6e2',color:'#475569'})}
+  <div style="margin-top:18px;padding:13px 15px;border-left:4px solid #16804a;background:#f5faf7;border-radius:8px;color:#52645a;font-size:13px;line-height:1.5"><b>Como o saldo é calculado:</b> saldo atual = recebidos − despesas pagas. Saldo projetado = saldo atual + valores a receber − valores a pagar. Os lançamentos são vinculados ao campeonato selecionado.</div>
+  </section>`;
 }
 function financeModal(id=''){
   if(!isAdmin())return;
