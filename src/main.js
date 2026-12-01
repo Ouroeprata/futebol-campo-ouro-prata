@@ -1,4 +1,4 @@
-/* OURO E PRATA V130 — CORREÇÃO COMPLEMENTAR DOS ERROS DE PARSE NO BUILD VERCEL. Base: V129. */
+/* OURO E PRATA V131 — FINANCEIRO: RECEBIDOS, A RECEBER, A PAGAR, RELATÓRIOS E SALDO; CORREÇÃO DO TÍTULO. Base: V130. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -266,7 +266,7 @@ function subscribe(){
 
 function nav(){const items=[['dashboard','Painel','🏠'],['qrcode','QR Code do Site','▦'],['qrcode_votacao','QR Code da Votação','🗳️'],['campeonatos','Campeonatos','🏆'],['times','Times','⚽'],['atletas','Atletas','👤'],['arbitragem','Arbitragem','🚩'],['grupos','Grupos','🗂️'],['jogos','Jogos','📅'],['ao_vivo','Ao Vivo','📡'],['classificacao','Classificação','📊'],['relatorios','Relatórios','📄'],['votacao','Votação de Atleta','🗳️'],['selecao_copa','Seleção da Copa','🏅'],['patrocinadores','Patrocinadores','⭐'],['financeiro','Financeiro da Copa','💰'],['midia','Fotos/Arquivos','🖼️'],['banco_dados','Banco de Dados','🗄️'],['inscricoes_jogos','Inscrições de Jogos','📝'],['moderadores','Moderadores','🛡️']].filter(x=>(x[0]!=='inscricoes_jogos'&&x[0]!=='banco_dados')||isAdmin());return `<aside><div class="brand">⚽ <span>OURO & PRATA</span></div><nav>${items.map(x=>`<button class="${state.tab===x[0]?'active':''}" data-tab="${x[0]}"><i>${x[2]}</i><span>${x[1]}</span></button>`).join('')}</nav><div class="sidefoot">${esc(state.competition?.name||'Nenhum campeonato')}<br><small>${state.competition?.season||''}</small><br><span class="sidefoot-credit">Desenvolvido por LUCKMANN</span></div></aside>`}
 function header(){return `<header class="app-header"><div class="brand"><img class="app-logo" src="${logoOuroPrata}" alt="Seleção Ouro e Prata"><div><div class="eyebrow">GESTÃO ESPORTIVA • ONLINE</div><h1>${title()}</h1><div class="brand-subtitle">${esc(state.competition?.name||'Nenhum campeonato')} ${state.competition?.season?`• ${state.competition.season}`:''}</div></div></div><div class="header-actions"><label class="competition-switch"><span>CAMPEONATO</span><select id="competitionSelector">${state.competitions.map(c=>`<option value="${c.id}" ${c.id===state.competition?.id?'selected':''}>${esc(c.name)}${c.season?` • ${c.season}`:''}</option>`).join('')}</select></label><span class="pill">● ${state.session?'CONECTADO':'MODO PÚBLICO'}</span><button class="userbtn" id="authBtn">${state.session?`👤 ${esc(state.moderator?.username||state.profile?.full_name||state.session.user.email)} · ${state.moderator?'Moderador':roleLabel(state.profile?.role)}`:'🔐 Entrar'}</button></div></header>`}
-function title(){return ({inscricoes_jogos:'Inscrições de Jogos',dashboard:'Painel geral',qrcode:'QR Code do Site',qrcode_votacao:'QR Code da Votação',campeonatos:'Campeonatos',jogos:'Jogos',ao_vivo:'Central ao vivo',times:'Times',atletas:'Atletas',arbitragem:'Arbitragem',grupos:'Classificação por grupo',classificacao:'Classificação geral',patrocinadores:'Patrocinadores',midia:'Fotos e arquivos',relatorios:'Relatórios',votacao:'Votação pública',selecao_copa:'Seleção da Copa',banco_dados:'Banco de Dados',moderadores:'Moderadores'})[state.tab]}
+function title(){return ({inscricoes_jogos:'Inscrições de Jogos',dashboard:'Painel geral',qrcode:'QR Code do Site',qrcode_votacao:'QR Code da Votação',campeonatos:'Campeonatos',jogos:'Jogos',ao_vivo:'Central ao vivo',times:'Times',atletas:'Atletas',arbitragem:'Arbitragem',grupos:'Classificação por grupo',classificacao:'Classificação geral',patrocinadores:'Patrocinadores',financeiro:'Financeiro da Copa',midia:'Fotos e arquivos',relatorios:'Relatórios',votacao:'Votação pública',selecao_copa:'Seleção da Copa',banco_dados:'Banco de Dados',moderadores:'Moderadores'})[state.tab]}
 function card(title,value,sub=''){return `<div class="card"><div class="muted">${title}</div><div class="big">${value}</div><div class="muted">${sub}</div></div>`}
 function databaseView(){
   const rows=[
@@ -731,25 +731,40 @@ function moneyBRL(value){return Number(value||0).toLocaleString('pt-BR',{style:'
 function financeView(){
   if(!isAdmin())return `<section class="panel"><h2>Acesso restrito</h2><p class="muted">Somente o administrador pode consultar e administrar o financeiro da Copa.</p></section>`;
   const rows=state.financeEntries||[];
-  const income=rows.filter(x=>x.entry_type==='income').reduce((s,x)=>s+Number(x.amount||0),0);
-  const expenses=rows.filter(x=>x.entry_type==='expense').reduce((s,x)=>s+Number(x.amount||0),0);
-  return `<section class="panel"><div class="panelhead"><div><h2>💰 Financeiro da Copa</h2><p class="muted">Controle de patrocínios arrecadados, outras receitas e despesas da competição selecionada.</p></div><button class="primary" data-finance-new>+ Lançar movimentação</button></div>
-  <div class="grid4"><div class="stat-card"><span>Total arrecadado</span><strong>${moneyBRL(income)}</strong></div><div class="stat-card"><span>Total de gastos</span><strong>${moneyBRL(expenses)}</strong></div><div class="stat-card"><span>Saldo disponível</span><strong>${moneyBRL(income-expenses)}</strong></div><div class="stat-card"><span>Lançamentos</span><strong>${rows.length}</strong></div></div>
-  <div style="overflow-x:auto;margin-top:18px"><table class="data-table"><thead><tr><th>Data</th><th>Tipo</th><th>Categoria</th><th>Descrição</th><th>Patrocinador / Favorecido</th><th>Valor</th><th>Ações</th></tr></thead><tbody>${rows.length?rows.map(x=>`<tr><td>${esc(x.entry_date||'—').split('-').reverse().join('/')}</td><td>${x.entry_type==='income'?'<span class="status ao_vivo">Receita</span>':'<span class="status">Despesa</span>'}</td><td>${esc(x.category||'—')}</td><td>${esc(x.description||'—')}</td><td>${esc(x.related_party||'—')}</td><td><b>${moneyBRL(x.amount)}</b></td><td><button class="smallbtn" data-finance-edit="${x.id}">Alterar</button> <button class="smallbtn" data-finance-delete="${x.id}">Excluir</button></td></tr>`).join(''):`<tr><td colspan="7" class="muted">Nenhuma movimentação cadastrada para este campeonato.</td></tr>`}</tbody></table></div>
-  <p class="muted" style="margin-top:12px">O saldo é calculado pela soma das receitas menos a soma das despesas. Os lançamentos ficam vinculados ao campeonato selecionado.</p></section>`;
+  const received=rows.filter(x=>x.entry_type==='income'&&(x.status||'settled')==='settled');
+  const receivable=rows.filter(x=>x.entry_type==='receivable'&&(x.status||'pending')==='pending');
+  const paid=rows.filter(x=>x.entry_type==='expense'&&(x.status||'settled')==='settled');
+  const payable=rows.filter(x=>x.entry_type==='payable'&&(x.status||'pending')==='pending');
+  const sum=list=>list.reduce((s,x)=>s+Number(x.amount||0),0);
+  const receivedTotal=sum(received), receivableTotal=sum(receivable), paidTotal=sum(paid), payableTotal=sum(payable);
+  const balance=receivedTotal-paidTotal, projected=balance+receivableTotal-payableTotal;
+  const reportTable=(heading,list,empty)=>`<section class="panel" style="margin-top:16px"><h3>${heading} <span class="muted">(${list.length}) — ${moneyBRL(sum(list))}</span></h3><div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Data</th><th>Descrição</th><th>Pagador / Favorecido</th><th>Vencimento</th><th>Valor</th><th>Ações</th></tr></thead><tbody>${list.length?list.map(x=>`<tr><td>${esc(x.entry_date||'—').split('-').reverse().join('/')}</td><td>${esc(x.description||'—')}<small class="muted" style="display:block">${esc(x.category||'')}</small></td><td>${esc(x.related_party||'—')}</td><td>${esc(x.due_date||'—').split('-').reverse().join('/')}</td><td><b>${moneyBRL(x.amount)}</b></td><td><button class="smallbtn" data-finance-edit="${x.id}">Alterar</button> <button class="smallbtn" data-finance-delete="${x.id}">Excluir</button></td></tr>`).join(''):`<tr><td colspan="6" class="muted">${empty}</td></tr>`}</tbody></table></div></section>`;
+  return `<section class="panel"><div class="panelhead"><div><h2>💰 Financeiro da Copa</h2><p class="muted">Controle de valores recebidos, valores a receber, contas a pagar e saldo da competição selecionada.</p></div><button class="primary" data-finance-new>+ Novo lançamento</button></div>
+  <div class="grid4"><div class="stat-card"><span>Recebidos</span><strong>${moneyBRL(receivedTotal)}</strong></div><div class="stat-card"><span>A receber</span><strong>${moneyBRL(receivableTotal)}</strong></div><div class="stat-card"><span>A pagar</span><strong>${moneyBRL(payableTotal)}</strong></div><div class="stat-card"><span>Saldo atual</span><strong>${moneyBRL(balance)}</strong></div></div>
+  <div class="grid2" style="margin-top:12px"><div class="stat-card"><span>Despesas pagas</span><strong>${moneyBRL(paidTotal)}</strong></div><div class="stat-card"><span>Saldo projetado (inclui pendências)</span><strong>${moneyBRL(projected)}</strong></div></div>
+  <div class="panelhead" style="margin-top:20px"><h3>Relatórios financeiros</h3><button class="secondary" onclick="window.print()">🖨️ Imprimir relatórios</button></div>
+  ${reportTable('🟢 Valores recebidos',received,'Nenhum valor recebido registrado.')}
+  ${reportTable('🕒 Valores a receber',receivable,'Nenhum valor pendente a receber.')}
+  ${reportTable('🔴 Contas a pagar',payable,'Nenhuma conta pendente a pagar.')}
+  ${reportTable('✔️ Despesas pagas',paid,'Nenhuma despesa paga registrada.')}
+  <p class="muted" style="margin-top:12px">Saldo atual = recebidos − despesas pagas. Saldo projetado = saldo atual + valores a receber − contas a pagar. Os relatórios são separados por campeonato.</p></section>`;
 }
 function financeModal(id=''){
   if(!isAdmin())return;
   const item=id?(state.financeEntries||[]).find(x=>String(x.id)===String(id)):null;
   const today=new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
-  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="financeModal"><div class="modalbox"><button class="close" data-close>×</button><div class="eyebrow">FINANCEIRO DA COPA</div><h2>${item?'Alterar movimentação':'Nova movimentação'}</h2>
-  <label>Tipo de movimentação<select id="finType"><option value="income" ${item?.entry_type==='income'?'selected':''}>Receita / Valor arrecadado</option><option value="expense" ${item?.entry_type==='expense'?'selected':''}>Despesa / Gasto</option></select></label>
+  const type=item?.entry_type||'income';
+  const pending=item?.status==='pending';
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="financeModal"><div class="modalbox"><button class="close" data-close>×</button><div class="eyebrow">FINANCEIRO DA COPA</div><h2>${item?'Alterar lançamento':'Novo lançamento'}</h2>
+  <label>Tipo<select id="finType"><option value="income" ${type==='income'?'selected':''}>Valor recebido</option><option value="receivable" ${type==='receivable'?'selected':''}>Valor a receber</option><option value="expense" ${type==='expense'?'selected':''}>Despesa paga</option><option value="payable" ${type==='payable'?'selected':''}>Conta a pagar</option></select></label>
+  <label>Situação<select id="finStatus"><option value="settled" ${!pending?'selected':''}>Recebido / Pago</option><option value="pending" ${pending?'selected':''}>Pendente</option></select></label>
   <label>Categoria<select id="finCategory"><option ${item?.category==='Patrocínio'?'selected':''}>Patrocínio</option><option ${item?.category==='Doação'?'selected':''}>Doação</option><option ${item?.category==='Inscrição'?'selected':''}>Inscrição</option><option ${item?.category==='Material esportivo'?'selected':''}>Material esportivo</option><option ${item?.category==='Arbitragem'?'selected':''}>Arbitragem</option><option ${item?.category==='Alimentação'?'selected':''}>Alimentação</option><option ${item?.category==='Premiação'?'selected':''}>Premiação</option><option ${item?.category==='Estrutura'?'selected':''}>Estrutura</option><option ${item?.category==='Transporte'?'selected':''}>Transporte</option><option ${item?.category==='Outros'?'selected':''}>Outros</option></select></label>
-  <label>Descrição<input id="finDescription" maxlength="180" value="${esc(item?.description||'')}" placeholder="Ex.: Patrocínio principal / aluguel do campo"></label>
-  <label>Patrocinador ou favorecido (opcional)<input id="finParty" maxlength="160" value="${esc(item?.related_party||'')}" placeholder="Nome da empresa ou pessoa"></label>
-  <label>Data<input id="finDate" type="date" value="${esc(item?.entry_date||today)}"></label>
+  <label>Descrição<input id="finDescription" maxlength="180" value="${esc(item?.description||'')}" placeholder="Ex.: Patrocínio, aluguel do campo, arbitragem"></label>
+  <label>Pagador ou favorecido<input id="finParty" maxlength="160" value="${esc(item?.related_party||'')}" placeholder="Nome da empresa ou pessoa"></label>
+  <label>Data do lançamento<input id="finDate" type="date" value="${esc(item?.entry_date||today)}"></label>
+  <label>Data de vencimento (para pendências)<input id="finDueDate" type="date" value="${esc(item?.due_date||'')}"></label>
   <label>Valor (R$)<input id="finAmount" type="number" min="0.01" step="0.01" value="${item?Number(item.amount).toFixed(2):''}" placeholder="0,00"></label>
-  <label>Observações (opcional)<textarea id="finNotes" rows="2" maxlength="1000">${esc(item?.notes||'')}</textarea></label>
+  <label>Observações<textarea id="finNotes" rows="2" maxlength="1000">${esc(item?.notes||'')}</textarea></label>
   <div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-finance-save="${id}">Salvar lançamento</button></div></div></div>`);
 }
 async function saveFinanceEntry(id=''){
@@ -760,7 +775,7 @@ async function saveFinanceEntry(id=''){
   if(!description)return toast('Informe a descrição da movimentação.','error');
   if(!Number.isFinite(amount)||amount<=0)return toast('Informe um valor maior que zero.','error');
   if(!entryDate)return toast('Informe a data.','error');
-  const row={competition_id:state.competition?.id,entry_type:document.querySelector('#finType').value,category:document.querySelector('#finCategory').value,description,related_party:document.querySelector('#finParty').value.trim()||null,entry_date:entryDate,amount,notes:document.querySelector('#finNotes').value.trim()||null,created_by:state.session.user.id};
+  const entryType=document.querySelector('#finType').value; const status=(entryType==='income'||entryType==='expense')?'settled':document.querySelector('#finStatus').value; const row={competition_id:state.competition?.id,entry_type:entryType,status,due_date:document.querySelector('#finDueDate').value||null,settled_date:status==='settled'?entryDate:null,category:document.querySelector('#finCategory').value,description,related_party:document.querySelector('#finParty').value.trim()||null,entry_date:entryDate,amount,notes:document.querySelector('#finNotes').value.trim()||null,created_by:state.session.user.id};
   const answer=await askConfirm(id?'Confirma alterar este lançamento financeiro?':'Confirma registrar este lançamento financeiro?');
   if(!answer)return;
   const res=id?await supabase.from('competition_finance_entries').update(row).eq('id',id).eq('competition_id',state.competition.id):await supabase.from('competition_finance_entries').insert(row);
