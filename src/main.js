@@ -1,4 +1,4 @@
-/* OURO E PRATA V126 — QR CODE DIRETO PARA VOTAÇÃO PÚBLICA DE ATLETAS. Base: V125. */
+/* OURO E PRATA V127 — CONTROLE FINANCEIRO DE RECEITAS DE PATROCÍNIOS E DESPESAS DA COPA. Base: V126. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -11,7 +11,7 @@ const app = document.querySelector('#app')
 
 const state = {
   tab: 'dashboard', competition: null, competitions: [], matches: [], teams: [], players: [], referees: [], groups: [],
-  selectedMatch: null, events: [], allEvents: [], lineups: [], votes: [], sponsors: [], media: [], session: null, profile: null, editingEventId: null,
+  selectedMatch: null, events: [], allEvents: [], lineups: [], votes: [], sponsors: [], financeEntries: [], media: [], session: null, profile: null, editingEventId: null,
   reportType: null, reportMatchId: null, siteAccessCount: 0, moderator: null, moderatorRequests: [], publicVotes: [], matchVotingConfigs: [], matchPublicVotes: [], selectionConfigs: [], selectionBallots: [],
   pendingLineup: {}, lineupDirty: false, matchStartLineupMatchId: null, matchStartLineup: {},
   authMode: 'login', loading: false, youtubeStream: null, youtubeRequests: [], timerStartedAt: null, timerHalf: null, timerInterval: null, eventClockSeconds: 0, eventHalf: '1T', eventType: 'gol', eventTimerStartedAt: null, eventTimerInterval: null, editingSubId: null
@@ -171,6 +171,12 @@ async function loadCompetitionData(){
     supabase.from('referees').select('*')
   ])
   state.matches=mr.data||[]; state.teams=tr.data||[]; state.groups=gr.data||[]; state.sponsors=sr.data||[]; state.media=mdr.data||[]; state.referees=rr.data||[]
+  state.financeEntries=[];
+  if(isAdmin()){
+    const fr=await supabase.from('competition_finance_entries').select('*').eq('competition_id',cid).order('entry_date',{ascending:false}).order('created_at',{ascending:false});
+    if(!fr.error) state.financeEntries=fr.data||[];
+    else console.warn('Não foi possível carregar o financeiro da competição:',fr.error.message);
+  }
   const tids=state.teams.map(x=>x.id)
   const pr=tids.length?await supabase.from('players').select('*').in('team_id',tids):{data:[]}; state.players=pr.data||[]
   const mids=state.matches.map(x=>x.id)
@@ -256,7 +262,7 @@ function subscribe(){
     }).subscribe()
 }
 
-function nav(){const items=[['dashboard','Painel','🏠'],['qrcode','QR Code do Site','▦'],['qrcode_votacao','QR Code da Votação','🗳️'],['campeonatos','Campeonatos','🏆'],['times','Times','⚽'],['atletas','Atletas','👤'],['arbitragem','Arbitragem','🚩'],['grupos','Grupos','🗂️'],['jogos','Jogos','📅'],['ao_vivo','Ao Vivo','📡'],['classificacao','Classificação','📊'],['relatorios','Relatórios','📄'],['votacao','Votação de Atleta','🗳️'],['selecao_copa','Seleção da Copa','🏅'],['patrocinadores','Patrocinadores','⭐'],['midia','Fotos/Arquivos','🖼️'],['banco_dados','Banco de Dados','🗄️'],['inscricoes_jogos','Inscrições de Jogos','📝'],['moderadores','Moderadores','🛡️']].filter(x=>(x[0]!=='inscricoes_jogos'&&x[0]!=='banco_dados')||isAdmin());return `<aside><div class="brand">⚽ <span>OURO & PRATA</span></div><nav>${items.map(x=>`<button class="${state.tab===x[0]?'active':''}" data-tab="${x[0]}"><i>${x[2]}</i><span>${x[1]}</span></button>`).join('')}</nav><div class="sidefoot">${esc(state.competition?.name||'Nenhum campeonato')}<br><small>${state.competition?.season||''}</small><br><span class="sidefoot-credit">Desenvolvido por LUCKMANN</span></div></aside>`}
+function nav(){const items=[['dashboard','Painel','🏠'],['qrcode','QR Code do Site','▦'],['qrcode_votacao','QR Code da Votação','🗳️'],['campeonatos','Campeonatos','🏆'],['times','Times','⚽'],['atletas','Atletas','👤'],['arbitragem','Arbitragem','🚩'],['grupos','Grupos','🗂️'],['jogos','Jogos','📅'],['ao_vivo','Ao Vivo','📡'],['classificacao','Classificação','📊'],['relatorios','Relatórios','📄'],['votacao','Votação de Atleta','🗳️'],['selecao_copa','Seleção da Copa','🏅'],['patrocinadores','Patrocinadores','⭐'],...(isAdmin()?[['financeiro','Financeiro da Copa','💰']]:[]),['midia','Fotos/Arquivos','🖼️'],['banco_dados','Banco de Dados','🗄️'],['inscricoes_jogos','Inscrições de Jogos','📝'],['moderadores','Moderadores','🛡️']].filter(x=>(x[0]!=='inscricoes_jogos'&&x[0]!=='banco_dados')||isAdmin());return `<aside><div class="brand">⚽ <span>OURO & PRATA</span></div><nav>${items.map(x=>`<button class="${state.tab===x[0]?'active':''}" data-tab="${x[0]}"><i>${x[2]}</i><span>${x[1]}</span></button>`).join('')}</nav><div class="sidefoot">${esc(state.competition?.name||'Nenhum campeonato')}<br><small>${state.competition?.season||''}</small><br><span class="sidefoot-credit">Desenvolvido por LUCKMANN</span></div></aside>`}
 function header(){return `<header class="app-header"><div class="brand"><img class="app-logo" src="${logoOuroPrata}" alt="Seleção Ouro e Prata"><div><div class="eyebrow">GESTÃO ESPORTIVA • ONLINE</div><h1>${title()}</h1><div class="brand-subtitle">${esc(state.competition?.name||'Nenhum campeonato')} ${state.competition?.season?`• ${state.competition.season}`:''}</div></div></div><div class="header-actions"><label class="competition-switch"><span>CAMPEONATO</span><select id="competitionSelector">${state.competitions.map(c=>`<option value="${c.id}" ${c.id===state.competition?.id?'selected':''}>${esc(c.name)}${c.season?` • ${c.season}`:''}</option>`).join('')}</select></label><span class="pill">● ${state.session?'CONECTADO':'MODO PÚBLICO'}</span><button class="userbtn" id="authBtn">${state.session?`👤 ${esc(state.moderator?.username||state.profile?.full_name||state.session.user.email)} · ${state.moderator?'Moderador':roleLabel(state.profile?.role)}`:'🔐 Entrar'}</button></div></header>`}
 function title(){return ({inscricoes_jogos:'Inscrições de Jogos',dashboard:'Painel geral',qrcode:'QR Code do Site',qrcode_votacao:'QR Code da Votação',campeonatos:'Campeonatos',jogos:'Jogos',ao_vivo:'Central ao vivo',times:'Times',atletas:'Atletas',arbitragem:'Arbitragem',grupos:'Classificação por grupo',classificacao:'Classificação geral',patrocinadores:'Patrocinadores',midia:'Fotos e arquivos',relatorios:'Relatórios',votacao:'Votação pública',selecao_copa:'Seleção da Copa',banco_dados:'Banco de Dados',moderadores:'Moderadores'})[state.tab]}
 function card(title,value,sub=''){return `<div class="card"><div class="muted">${title}</div><div class="big">${value}</div><div class="muted">${sub}</div></div>`}
@@ -532,6 +538,7 @@ function votingQrCodeView(){return `<section class="panel"><div class="panelhead
   if(state.tab==='grupos') return groupStandingsView()
   if(state.tab==='classificacao') return classificationView('geral')
   if(state.tab==='patrocinadores') return sponsorsView()
+  if(state.tab==='financeiro') return isAdmin()?financeView():(state.tab='dashboard',dashboardView())
   if(state.tab==='midia') return mediaView()
   if(state.tab==='relatorios') return reportsView()
   if(state.tab==='votacao') return publicVotingView()
@@ -715,6 +722,57 @@ function openCompetitionConfig(){if(!canOperate())return;const c=state.competiti
 function phaseRow(p,i){return `<div class="phase-row" data-phase-row><input data-phase-name value="${esc(p.name||'Fase '+(i+1))}" placeholder="Nome da fase"><select data-phase-type><option value="classificatoria" ${p.type==='classificatoria'?'selected':''}>Classificatória</option><option value="mata-mata" ${p.type==='mata-mata'?'selected':''}>Mata-mata</option></select><button class="smallbtn" data-phase-remove>Excluir</button></div>`}
 async function saveCompetitionConfig(){if(!canOperate())return;const rows=[...document.querySelectorAll('[data-phase-row]')];const phases=rows.map((r,i)=>({name:r.querySelector('[data-phase-name]').value.trim()||`Fase ${i+1}`,type:r.querySelector('[data-phase-type]').value}));if(!phases.length)return toast('Inclua pelo menos uma fase.','error');const {error}=await supabase.from('competitions').update({group_count:Number(document.querySelector('#cfgGroupCount').value),phases}).eq('id',state.competition.id);if(error)return toast(error.message,'error');document.querySelector('#competitionConfigModal')?.remove();await load();toast('Configuração do campeonato salva.');}
 function sponsorsView(){return `<section class="panel"><div class="panelhead"><div><h2>Patrocinadores</h2><p class="muted">Parceiros oficiais da competição.</p></div>${canOperate()?'<button class="primary" data-sponsor-new>+ Incluir patrocinador</button>':''}</div><div class="flags">${state.sponsors.filter(s=>s.active).sort((a,b)=>a.sort_order-b.sort_order).map(s=>`<div class="sponsor-card">${s.logo_url?`<img src="${esc(s.logo_url)}" alt="${esc(s.name)}">`:''}<b>${esc(s.name)}</b>${s.website?`<a href="${esc(s.website)}" target="_blank">Site</a>`:''}${canOperate()?`<button class="smallbtn" data-sponsor-edit="${s.id}">Alterar</button><button class="smallbtn" data-sponsor-delete="${s.id}">Excluir</button>`:''}</div>`).join('')}</div></section>`}
+
+function moneyBRL(value){return Number(value||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}
+function financeView(){
+  if(!isAdmin())return `<section class="panel"><h2>Acesso restrito</h2><p class="muted">Somente o administrador pode consultar e administrar o financeiro da Copa.</p></section>`;
+  const rows=state.financeEntries||[];
+  const income=rows.filter(x=>x.entry_type==='income').reduce((s,x)=>s+Number(x.amount||0),0);
+  const expenses=rows.filter(x=>x.entry_type==='expense').reduce((s,x)=>s+Number(x.amount||0),0);
+  return `<section class="panel"><div class="panelhead"><div><h2>💰 Financeiro da Copa</h2><p class="muted">Controle de patrocínios arrecadados, outras receitas e despesas da competição selecionada.</p></div><button class="primary" data-finance-new>+ Lançar movimentação</button></div>
+  <div class="grid4"><div class="stat-card"><span>Total arrecadado</span><strong>${moneyBRL(income)}</strong></div><div class="stat-card"><span>Total de gastos</span><strong>${moneyBRL(expenses)}</strong></div><div class="stat-card"><span>Saldo disponível</span><strong>${moneyBRL(income-expenses)}</strong></div><div class="stat-card"><span>Lançamentos</span><strong>${rows.length}</strong></div></div>
+  <div style="overflow-x:auto;margin-top:18px"><table class="data-table"><thead><tr><th>Data</th><th>Tipo</th><th>Categoria</th><th>Descrição</th><th>Patrocinador / Favorecido</th><th>Valor</th><th>Ações</th></tr></thead><tbody>${rows.length?rows.map(x=>`<tr><td>${esc(x.entry_date||'—').split('-').reverse().join('/')}</td><td>${x.entry_type==='income'?'<span class="status ao_vivo">Receita</span>':'<span class="status">Despesa</span>'}</td><td>${esc(x.category||'—')}</td><td>${esc(x.description||'—')}</td><td>${esc(x.related_party||'—')}</td><td><b>${moneyBRL(x.amount)}</b></td><td><button class="smallbtn" data-finance-edit="${x.id}">Alterar</button> <button class="smallbtn" data-finance-delete="${x.id}">Excluir</button></td></tr>`).join(''):`<tr><td colspan="7" class="muted">Nenhuma movimentação cadastrada para este campeonato.</td></tr>`}</tbody></table></div>
+  <p class="muted" style="margin-top:12px">O saldo é calculado pela soma das receitas menos a soma das despesas. Os lançamentos ficam vinculados ao campeonato selecionado.</p></section>`;
+}
+function financeModal(id=''){
+  if(!isAdmin())return;
+  const item=id?(state.financeEntries||[]).find(x=>String(x.id)===String(id)):null;
+  const today=new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="financeModal"><div class="modalbox"><button class="close" data-close>×</button><div class="eyebrow">FINANCEIRO DA COPA</div><h2>${item?'Alterar movimentação':'Nova movimentação'}</h2>
+  <label>Tipo de movimentação<select id="finType"><option value="income" ${item?.entry_type==='income'?'selected':''}>Receita / Valor arrecadado</option><option value="expense" ${item?.entry_type==='expense'?'selected':''}>Despesa / Gasto</option></select></label>
+  <label>Categoria<select id="finCategory"><option ${item?.category==='Patrocínio'?'selected':''}>Patrocínio</option><option ${item?.category==='Doação'?'selected':''}>Doação</option><option ${item?.category==='Inscrição'?'selected':''}>Inscrição</option><option ${item?.category==='Material esportivo'?'selected':''}>Material esportivo</option><option ${item?.category==='Arbitragem'?'selected':''}>Arbitragem</option><option ${item?.category==='Alimentação'?'selected':''}>Alimentação</option><option ${item?.category==='Premiação'?'selected':''}>Premiação</option><option ${item?.category==='Estrutura'?'selected':''}>Estrutura</option><option ${item?.category==='Transporte'?'selected':''}>Transporte</option><option ${item?.category==='Outros'?'selected':''}>Outros</option></select></label>
+  <label>Descrição<input id="finDescription" maxlength="180" value="${esc(item?.description||'')}" placeholder="Ex.: Patrocínio principal / aluguel do campo"></label>
+  <label>Patrocinador ou favorecido (opcional)<input id="finParty" maxlength="160" value="${esc(item?.related_party||'')}" placeholder="Nome da empresa ou pessoa"></label>
+  <label>Data<input id="finDate" type="date" value="${esc(item?.entry_date||today)}"></label>
+  <label>Valor (R$)<input id="finAmount" type="number" min="0.01" step="0.01" value="${item?Number(item.amount).toFixed(2):''}" placeholder="0,00"></label>
+  <label>Observações (opcional)<textarea id="finNotes" rows="2" maxlength="1000">${esc(item?.notes||'')}</textarea></label>
+  <div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-finance-save="${id}">Salvar lançamento</button></div></div></div>`);
+}
+async function saveFinanceEntry(id=''){
+  if(!isAdmin())return toast('Somente o administrador pode lançar valores.','error');
+  const amount=Number(document.querySelector('#finAmount')?.value);
+  const description=document.querySelector('#finDescription')?.value.trim();
+  const entryDate=document.querySelector('#finDate')?.value;
+  if(!description)return toast('Informe a descrição da movimentação.','error');
+  if(!Number.isFinite(amount)||amount<=0)return toast('Informe um valor maior que zero.','error');
+  if(!entryDate)return toast('Informe a data.','error');
+  const row={competition_id:state.competition?.id,entry_type:document.querySelector('#finType').value,category:document.querySelector('#finCategory').value,description,related_party:document.querySelector('#finParty').value.trim()||null,entry_date:entryDate,amount,notes:document.querySelector('#finNotes').value.trim()||null,created_by:state.session.user.id};
+  const answer=await askConfirm(id?'Confirma alterar este lançamento financeiro?':'Confirma registrar este lançamento financeiro?');
+  if(!answer)return;
+  const res=id?await supabase.from('competition_finance_entries').update(row).eq('id',id).eq('competition_id',state.competition.id):await supabase.from('competition_finance_entries').insert(row);
+  if(res.error)return toast('Não foi possível salvar. Verifique se o SQL da V127 foi executado: '+res.error.message,'error');
+  document.querySelector('#financeModal')?.remove();
+  const fr=await supabase.from('competition_finance_entries').select('*').eq('competition_id',state.competition.id).order('entry_date',{ascending:false}).order('created_at',{ascending:false});
+  if(fr.error)return toast(fr.error.message,'error');
+  state.financeEntries=fr.data||[];render();toast('Movimentação financeira salva.');
+}
+async function deleteFinanceEntry(id){
+  if(!isAdmin())return;
+  if(!(await askConfirm('Confirma excluir definitivamente este lançamento financeiro?')))return;
+  const {error}=await supabase.from('competition_finance_entries').delete().eq('id',id).eq('competition_id',state.competition.id);
+  if(error)return toast(error.message,'error');
+  state.financeEntries=(state.financeEntries||[]).filter(x=>String(x.id)!==String(id));render();toast('Lançamento excluído.');
+}
 function votingWindow(){
   const startRaw=state.competition?.voting_start_at||'2026-12-09T00:00:00-03:00';
   const endRaw=state.competition?.voting_end_at||'2026-12-20T11:30:00-03:00';
@@ -3819,6 +3877,10 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-db-refresh]')){await loadCompetitionData();render();toast('Banco de dados atualizado.','ok');return}
   if(t.matches('[data-db-export]')){await exportDatabaseSnapshot();return}
   if(t.matches('[data-db-tab]')){const tab=t.dataset.dbTab;let target=''+tab,rt=null;if(tab==='votacao_final'||tab==='votos_partidas'||tab==='votos_atletas'){target='relatorios';rt=tab}else if(tab==='sumula'){target='relatorios';rt='sumula'}else if(tab==='cartoes'){target='relatorios';rt='cartoes'}if(!(await navigateFromLive(target,rt)))return;return}
+  if(t.matches('[data-finance-new]')){financeModal();return}
+  if(t.matches('[data-finance-edit]')){financeModal(t.dataset.financeEdit);return}
+  if(t.matches('[data-finance-save]')){await saveFinanceEntry(t.dataset.financeSave||'');return}
+  if(t.matches('[data-finance-delete]')){await deleteFinanceEntry(t.dataset.financeDelete);return}
   if(t.matches('[data-sponsor-save]')){await saveSponsor(t.dataset.sponsorSave||'');return}
   if(t.matches('[data-media-save]')){await saveMedia();return}if(t.matches('[data-public-media-submit]')){await submitPublicMedia();return}
   if(t.matches('[data-save-match-shirt]')){e.preventDefault();await saveMatchShirtNumber(t.dataset.saveMatchShirt);return}
