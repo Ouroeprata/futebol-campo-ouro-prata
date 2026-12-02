@@ -1,4 +1,4 @@
-/* OURO E PRATA V147 — CORREÇÃO DO SALVAMENTO FINANCEIRO E MIGRAÇÃO DA TABELA. Base: V132. */
+/* OURO E PRATA V148 — IMPRESSÃO FINANCEIRA RESPONSIVA E ACIONAMENTO AUTOMÁTICO. Base: V147. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -790,11 +790,11 @@ function printFinanceReports(){
   if(!w){toast('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.','error');return;}
   const competition=state.competition?.name||'Campeonato';
   const styles=`<style>
-    @page{size:A4 landscape;margin:8mm}
+    @page{size:A4 landscape;margin:10mm}
     *{box-sizing:border-box!important}
-    html,body{display:block!important;width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important;overflow:visible!important}
+    html,body{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important;overflow:visible!important}
     body{font-family:Arial,Helvetica,sans-serif!important;color:#1f2937;font-size:10pt;line-height:1.35}
-    .print-page{display:block!important;width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important;transform:none!important;zoom:1!important}
+    .print-page{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;margin:0 auto!important;padding:0!important;transform:none!important;zoom:1!important}
     h1{font-size:21pt;color:#103b27;margin:0 0 4px}
     .subtitle{font-size:11pt;color:#52645a;margin:0 0 14px}
     #financePrintSummary{display:block;width:100%;margin:0 0 16px}
@@ -818,12 +818,12 @@ function printFinanceReports(){
     #finance-print-action{border:0;background:#087344;color:#fff;padding:10px 16px;border-radius:7px;font-size:11pt;font-weight:bold;margin:0 0 14px}
     #financePrintSummary,#financePrintSummary>div,.finance-report-block,.finance-report-table{max-width:none!important}
     @media screen{
-      html,body{width:281mm!important;min-width:281mm!important}
-      .print-page{width:281mm!important;min-width:281mm!important}
+      html,body{width:100%!important;min-width:0!important;max-width:100%!important}
+      .print-page{width:100%!important;min-width:0!important;max-width:100%!important;padding:12px!important}
     }
     @media print{
-      html,body{width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important;overflow:visible!important}
-      .print-page{width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important}
+      html,body{width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important;overflow:visible!important}
+      .print-page{width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important}
       #finance-print-action{display:none!important}
       #financePrintSummary{width:100%!important;display:block!important}
       #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important}
@@ -834,7 +834,10 @@ function printFinanceReports(){
     }
   </style>`;
   w.document.open();
-  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><div class="print-page"><button id="finance-print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${summary?summary.innerHTML:''}${root.innerHTML}</div></body></html>`);
+  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><div class="print-page"><button id="finance-print-action" type="button">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${summary?summary.innerHTML:''}${root.innerHTML}</div><script>
+    document.getElementById('finance-print-action').addEventListener('click',function(){window.focus();window.print();});
+    window.addEventListener('load',function(){setTimeout(function(){try{window.focus();window.print();}catch(e){}},700);},{once:true});
+  <\/script></body></html>`);
   w.document.close();
   w.focus();
 }
