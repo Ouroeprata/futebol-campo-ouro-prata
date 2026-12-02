@@ -1,4 +1,4 @@
-/* OURO E PRATA V142 — AJUSTE DA IMPRESSÃO DO FINANCEIRO. Base de código recuperada: arquivo identificado internamente como V133; ajuste restrito aos relatórios financeiros. */
+/* OURO E PRATA V143 — AJUSTE DA IMPRESSÃO DO FINANCEIRO. Base de código recuperada: arquivo identificado internamente como V133; ajuste restrito aos relatórios financeiros. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -3999,44 +3999,10 @@ function ensureMatchVotingStylesV43(){
 ensureMatchVotingStylesV43();
 
 
-/* V141 — tabelas e impressão do Financeiro da Copa */
-.finance-report-wrap{width:100%;overflow-x:auto}
-.finance-report-table{width:100%;min-width:650px;border-collapse:collapse;table-layout:fixed}
-.finance-report-table .fin-col-date{width:14%}
-.finance-report-table .fin-col-desc{width:29%}
-.finance-report-table .fin-col-party{width:27%}
-.finance-report-table .fin-col-value{width:14%}
-.finance-report-table .fin-col-actions{width:16%}
-.finance-report-table th,.finance-report-table td{padding:10px 9px;vertical-align:middle;line-height:1.25}
-.finance-report-table td{overflow-wrap:anywhere}
-.finance-report-table .finance-category{display:block;margin-top:2px}
-@media print{
-  @page{size:A4 portrait;margin:10mm}
-  body:has(.finance-report-table) #app,
-  body:has(.finance-report-table) .layout,
-  body:has(.finance-report-table) main{width:100%!important;max-width:none!important;min-width:0!important;margin:0!important;padding:0!important}
-  body:has(.finance-report-table) aside,
-  body:has(.finance-report-table) .app-header,
-  body:has(.finance-report-table) [data-finance-new],
-  body:has(.finance-report-table) .finance-actions-col,
-  body:has(.finance-report-table) .finance-actions-col *,
-  body:has(.finance-report-table) button[onclick="window.print()"]{display:none!important}
-  .finance-report-wrap{overflow:visible!important;width:100%!important}
-  .finance-report-table{width:100%!important;min-width:0!important;table-layout:fixed!important;font-size:9pt!important}
-  .finance-report-table .fin-col-date{width:15%!important}
-  .finance-report-table .fin-col-desc{width:31%!important}
-  .finance-report-table .fin-col-party{width:34%!important}
-  .finance-report-table .fin-col-value{width:20%!important}
-  .finance-report-table th,.finance-report-table td{padding:5px 6px!important;line-height:1.15!important;white-space:normal!important}
-  .finance-report-table tr{break-inside:avoid;page-break-inside:avoid}
-  .finance-report-table td small{display:inline!important;margin-left:4px!important;font-size:8pt!important}
-  .finance-report-table td:nth-child(4),.finance-report-table th:nth-child(4){text-align:right!important;white-space:nowrap!important}
-  body:has(.finance-report-table) section[style*="max-width:1240px"]{max-width:none!important;width:100%!important;padding:0!important;border:0!important;box-shadow:none!important}
-  body:has(.finance-report-table) section[style*="max-width:1240px"]>div[style*="margin:28px 0 8px"]{margin:12px 0 5px!important;padding:6px 8px!important}
-  body:has(.finance-report-table) section[style*="max-width:1240px"]>div[style*="grid-template-columns"]{gap:6px!important}
-}
-
-/* V142 — impressão dedicada e sem coluna de vencimento */
+/* OURO E PRATA V143 — CSS de impressão inserido corretamente no DOM */
+const financePrintStylesV143 = document.createElement('style');
+financePrintStylesV143.id = 'finance-print-styles-v143';
+financePrintStylesV143.textContent = `
 .finance-report-wrap{width:100%;overflow-x:auto}
 .finance-report-table{width:100%;min-width:650px;border-collapse:collapse;table-layout:fixed}
 .finance-report-table .fin-col-date{width:15%}
@@ -4063,15 +4029,12 @@ ensureMatchVotingStylesV43();
   body.print-finance-copa .finance-report-table .fin-col-desc{width:31%!important}
   body.print-finance-copa .finance-report-table .fin-col-party{width:34%!important}
   body.print-finance-copa .finance-report-table .fin-col-value{width:20%!important}
-  body.print-finance-copa .finance-report-table th,
-  body.print-finance-copa .finance-report-table td{padding:4px 5px!important;line-height:1.15!important;white-space:normal!important;font-size:8.5pt!important}
-  body.print-finance-copa .finance-report-table th:nth-child(4),
-  body.print-finance-copa .finance-report-table td:nth-child(4){text-align:right!important;white-space:nowrap!important}
+  body.print-finance-copa .finance-report-table th,body.print-finance-copa .finance-report-table td{padding:4px 5px!important;line-height:1.15!important;white-space:normal!important;font-size:8.5pt!important}
+  body.print-finance-copa .finance-report-table th:nth-child(4),body.print-finance-copa .finance-report-table td:nth-child(4){text-align:right!important;white-space:nowrap!important}
   body.print-finance-copa .finance-report-table tr{break-inside:avoid!important;page-break-inside:avoid!important}
   body.print-finance-copa #finance-print-reports>section{break-inside:auto!important;page-break-inside:auto!important;margin:0 0 5mm!important;border:1px solid #ccd5d0!important}
   body.print-finance-copa #finance-print-reports>section>div:first-child{padding:5px 7px!important}
-  body.print-finance-copa .finance-actions-col,
-  body.print-finance-copa .finance-actions-col *,
-  body.print-finance-copa .no-print{display:none!important}
+  body.print-finance-copa .finance-actions-col,body.print-finance-copa .finance-actions-col *,body.print-finance-copa .no-print{display:none!important}
   body.print-finance-copa .finance-explanation{margin-top:4mm!important;padding:6px 8px!important;font-size:8pt!important;break-inside:avoid!important}
-}
+}`;
+document.head.appendChild(financePrintStylesV143);
