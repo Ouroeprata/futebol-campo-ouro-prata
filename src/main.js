@@ -1,4 +1,4 @@
-/* OURO E PRATA V155 — RESTAURAÇÃO DOS BOTÕES ALTERAR/EXCLUIR NO FINANCEIRO. Base: V153. */
+/* OURO E PRATA V156 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1775,9 +1775,7 @@ async function exportSelectedPlayers(){
     const optionalColumns=['photo_path','photo_url'];
     for(let attempt=0;result.error&&attempt<optionalColumns.length;attempt++){
       const msg=String(result.error.message||'');
-      const missing=optionalColumns.find(col=>new RegExp('column[^
-]*'+col+'|'+col+'[^
-]*(does not exist|schema cache|not found)','i').test(msg));
+      const missing=optionalColumns.find(col=>new RegExp('column[^\\n]*'+col+'|'+col+'[^\\n]*(does not exist|schema cache|not found)','i').test(msg));
       if(!missing||!(missing in row))break;
       delete row[missing];
       result=await supabase.from('players').insert(row);
