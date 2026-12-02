@@ -1,4 +1,4 @@
-/* OURO E PRATA V145 — CORREÇÃO DO SALVAMENTO FINANCEIRO E MIGRAÇÃO DA TABELA. Base: V132. */
+/* OURO E PRATA V146 — CORREÇÃO DO SALVAMENTO FINANCEIRO E MIGRAÇÃO DA TABELA. Base: V132. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -760,6 +760,7 @@ function financeView(){
   const reportTable=(heading,list,empty,icon,tone)=>`<section class="finance-report-block" style="border:1px solid #e2e8e5;border-radius:12px;overflow:hidden;background:#fff;margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;background:${tone.bg};border-bottom:1px solid ${tone.border}"><div style="font-weight:800;color:${tone.color};font-size:15px">${icon} ${heading}</div><div style="font-weight:800;color:${tone.color};font-size:13px">${list.length} lançamento(s) · ${moneyBRL(sum(list))}</div></div><div><table class="finance-report-table" style="width:100%;table-layout:fixed;border-collapse:collapse"><colgroup><col style="width:16%"><col style="width:40%"><col style="width:27%"><col style="width:17%"></colgroup><thead><tr><th>Data</th><th>Descrição</th><th>Pagador / Favorecido</th><th>Valor</th></tr></thead><tbody>${list.length?list.map(x=>`<tr><td>${esc(x.entry_date||'—').split('-').reverse().join('/')}</td><td><span>${esc(x.description||'—')}${x.category?` — ${esc(x.category)}`:''}</span></td><td>${esc(x.related_party||'—')}</td><td><b>${moneyBRL(x.amount)}</b></td></tr>`).join(''):`<tr><td colspan="4" style="padding:12px;text-align:center;color:#64748b">${empty}</td></tr>`}</tbody></table></div></section>`;
   return `<section style="max-width:1240px;margin:0 auto;padding:clamp(12px,2.5vw,28px);background:#fff;border:1px solid #e1eae4;border-radius:20px;box-shadow:0 8px 28px #123b2410">
   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:22px"><div><div style="font-size:12px;letter-spacing:1.5px;font-weight:800;color:#138044;margin-bottom:7px">GESTÃO FINANCEIRA</div><h2 style="font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0;color:#103b27">💰 Financeiro da Copa</h2><p style="margin:9px 0 0;color:#64748b;max-width:680px">Acompanhe patrocínios, receitas, compromissos e despesas da competição selecionada.</p></div><button class="primary" data-finance-new style="padding:12px 18px;border-radius:12px;font-weight:800;white-space:nowrap">＋ Novo lançamento</button></div>
+  <div id="financePrintSummary">
   <div style="background:linear-gradient(110deg,#075b35,#087b45);color:white;border-radius:14px;padding:13px 17px;font-size:17px;font-weight:800;margin-bottom:14px">▤ Resumo financeiro</div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px">
   ${metric('↙','Recebidos',receivedTotal,{bg:'#eaf7ed',border:'#a9d8b2',color:'#176b35'},`${received.length} lançamento(s) confirmados`)}
@@ -770,6 +771,7 @@ function financeView(){
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:12px">
   ${metric('✓','Despesas pagas',paidTotal,{bg:'#f3f5f4',border:'#d8e0dc',color:'#475569'},`${paid.length} pagamento(s) realizado(s)`)}
   ${metric('▣','Saldo projetado',projected,{bg:'#eef7f2',border:'#b9d9c6',color:'#145c38'},'Inclui valores a receber e contas a pagar')}
+  </div>
   </div>
   <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px;padding:13px 16px;background:#f0f4f3;border-radius:12px"><div style="font-size:19px;font-weight:800;color:#183b2b">▥ Relatórios financeiros</div><button class="secondary" type="button" data-finance-print>▤ Imprimir relatórios</button></div>
   <div id="financeReportTables" data-finance-report-root>
@@ -782,28 +784,44 @@ function financeView(){
 }
 function printFinanceReports(){
   const root=document.querySelector('[data-finance-report-root]');
+  const summary=document.querySelector('#financePrintSummary');
   if(!root){toast('Relatórios financeiros não encontrados.','error');return;}
   const w=window.open('','_blank');
   if(!w){toast('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.','error');return;}
   const competition=state.competition?.name||'Campeonato';
   const styles=`<style>
-    @page{size:A4 portrait;margin:9mm}*{box-sizing:border-box}
-    body{font-family:Arial,Helvetica,sans-serif;color:#1f2937;margin:0;font-size:9pt}
-    h1{font-size:17pt;color:#103b27;margin:0 0 3px}.subtitle{font-size:9pt;color:#52645a;margin:0 0 10px}
-    .finance-report-block{margin:0 0 9px;border:1px solid #d8e2dc;border-radius:6px;overflow:hidden;break-inside:avoid}
-    .finance-report-block>div:first-child{padding:6px 8px!important}
-    .finance-report-table{width:100%;border-collapse:collapse;table-layout:fixed}
-    .finance-report-table th,.finance-report-table td{border-bottom:1px solid #e1e7e3;padding:4px 5px!important;font-size:8pt!important;line-height:1.15!important;vertical-align:middle!important;height:auto!important;min-height:0!important}
-    .finance-report-table th{background:#f3f7f4;text-align:left;font-size:7.5pt!important}
+    @page{size:A4 landscape;margin:12mm}
+    *{box-sizing:border-box}
+    html,body{width:100%;max-width:100%;margin:0;padding:0}
+    body{font-family:Arial,Helvetica,sans-serif;color:#1f2937;font-size:10pt;line-height:1.35}
+    .print-page{width:100%;max-width:100%;margin:0 auto}
+    h1{font-size:21pt;color:#103b27;margin:0 0 4px}
+    .subtitle{font-size:11pt;color:#52645a;margin:0 0 14px}
+    #financePrintSummary{display:block;width:100%;margin:0 0 16px}
+    #financePrintSummary>div:first-child{padding:9px 12px!important;font-size:15pt!important;margin-bottom:10px!important}
+    #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:10px!important}
+    #financePrintSummary>div:nth-child(3){display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;margin-top:10px!important}
+    #financePrintSummary>div>div{padding:11px 12px!important;border-radius:9px!important;box-shadow:none!important}
+    #financePrintSummary>div>div div:first-child{font-size:10pt!important}
+    #financePrintSummary>div>div div:nth-child(2){font-size:17pt!important;margin-top:7px!important}
+    #financePrintSummary>div>div div:last-child{font-size:8.5pt!important}
+    .finance-report-block{width:100%;max-width:100%;margin:0 0 13px;border:1px solid #d8e2dc;border-radius:7px;overflow:hidden;break-inside:avoid}
+    .finance-report-block>div:first-child{padding:9px 11px!important}
+    .finance-report-block>div:first-child>div:first-child{font-size:11pt!important}
+    .finance-report-block>div:first-child>div:last-child{font-size:9.5pt!important}
+    .finance-report-table{width:100%!important;min-width:0!important;max-width:100%!important;border-collapse:collapse!important;table-layout:fixed!important}
+    .finance-report-table th,.finance-report-table td{border-bottom:1px solid #e1e7e3;padding:8px 9px!important;font-size:9.5pt!important;line-height:1.3!important;vertical-align:middle!important;height:auto!important;min-height:0!important}
+    .finance-report-table th{background:#f3f7f4;text-align:left;font-size:9pt!important}
     .finance-report-table tr{height:auto!important;min-height:0!important;break-inside:avoid}
     .finance-report-table td:nth-child(1),.finance-report-table td:nth-child(4){white-space:nowrap}
     .finance-report-table td:nth-child(2),.finance-report-table td:nth-child(3){overflow-wrap:anywhere}
-    #finance-print-action{border:0;background:#087344;color:#fff;padding:9px 14px;border-radius:6px;font-weight:bold;margin:0 0 12px}
+    #finance-print-action{border:0;background:#087344;color:#fff;padding:10px 16px;border-radius:7px;font-size:11pt;font-weight:bold;margin:0 0 14px}
     @media print{#finance-print-action{display:none}}
   </style>`;
   w.document.open();
-  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><button id="finance-print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${root.innerHTML}</body></html>`);
-  w.document.close();w.focus();
+  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><div class="print-page"><button id="finance-print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${summary?summary.innerHTML:''}${root.innerHTML}</div></body></html>`);
+  w.document.close();
+  w.focus();
 }
 
 function financeModal(id=''){
