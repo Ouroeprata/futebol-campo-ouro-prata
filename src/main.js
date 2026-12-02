@@ -1,4 +1,4 @@
-/* OURO E PRATA V150 — IMPRESSÃO FINANCEIRA RESPONSIVA E ACIONAMENTO AUTOMÁTICO. Base: V147. */
+/* OURO E PRATA V151 — IMPRESSÃO FINANCEIRA RESPONSIVA E ACIONAMENTO AUTOMÁTICO. Base: V147. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -741,9 +741,9 @@ function ensureFinanceCompactRowsV145(){
     .finance-report-table th{text-align:left;white-space:nowrap}
     .finance-report-table td:first-child,.finance-report-table td:last-child{white-space:nowrap}
     .finance-report-table td:nth-child(2),.finance-report-table td:nth-child(3){overflow-wrap:anywhere}
-    .finance-money{display:grid!important;grid-template-columns:auto minmax(0,1fr)!important;align-items:center!important;gap:3px!important;width:100%!important;font-weight:800!important;white-space:nowrap!important}
-    .finance-currency{justify-self:start!important;text-align:left!important}
-    .finance-number{justify-self:end!important;text-align:right!important;font-variant-numeric:tabular-nums!important}
+    .finance-money{display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:0!important;width:100%!important;font-weight:800!important;white-space:nowrap!important}
+    .finance-currency{flex:0 0 auto!important;text-align:left!important}
+    .finance-number{flex:1 1 auto!important;margin-left:auto!important;text-align:right!important;font-variant-numeric:tabular-nums!important}
     @media(max-width:700px){.finance-report-table th,.finance-report-table td{padding:5px 4px!important;font-size:10.5px!important;line-height:1.15!important}}
   `;
   document.head.appendChild(st);
@@ -816,6 +816,10 @@ function printFinanceReports(){
     .finance-report-table{width:100%!important;min-width:0!important;max-width:100%!important;border-collapse:collapse!important;table-layout:fixed!important}
     .finance-report-table th,.finance-report-table td{border-bottom:1px solid #e1e7e3;padding:4px 6px!important;font-size:8.5pt!important;line-height:1.15!important;vertical-align:middle!important;height:auto!important;min-height:0!important}
     .finance-report-table th{background:#f3f7f4;text-align:left;font-size:8pt!important}
+    .finance-money{display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:0!important;width:100%!important;font-weight:800!important;white-space:nowrap!important}
+    .finance-currency{flex:0 0 auto!important;text-align:left!important}
+    .finance-number{flex:1 1 auto!important;margin-left:auto!important;text-align:right!important;font-variant-numeric:tabular-nums!important}
+    .finance-report-table th:last-child{text-align:left!important}
     .finance-report-table tr{height:auto!important;min-height:0!important;break-inside:avoid}
     .finance-report-table td:nth-child(1),.finance-report-table td:nth-child(4){white-space:nowrap}
     .finance-report-table td:nth-child(2),.finance-report-table td:nth-child(3){overflow-wrap:anywhere}
