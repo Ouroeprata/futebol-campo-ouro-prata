@@ -1,4 +1,4 @@
-/* OURO E PRATA V144 — CORREÇÃO DO SALVAMENTO FINANCEIRO E MIGRAÇÃO DA TABELA. Base: V132. */
+/* OURO E PRATA V145 — CORREÇÃO DO SALVAMENTO FINANCEIRO E MIGRAÇÃO DA TABELA. Base: V132. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -728,6 +728,24 @@ async function saveCompetitionConfig(){if(!canOperate())return;const rows=[...do
 function sponsorsView(){return `<section class="panel"><div class="panelhead"><div><h2>Patrocinadores</h2><p class="muted">Parceiros oficiais da competição.</p></div>${canOperate()?'<button class="primary" data-sponsor-new>+ Incluir patrocinador</button>':''}</div><div class="flags">${state.sponsors.filter(s=>s.active).sort((a,b)=>a.sort_order-b.sort_order).map(s=>`<div class="sponsor-card">${s.logo_url?`<img src="${esc(s.logo_url)}" alt="${esc(s.name)}">`:''}<b>${esc(s.name)}</b>${s.website?`<a href="${esc(s.website)}" target="_blank">Site</a>`:''}${canOperate()?`<button class="smallbtn" data-sponsor-edit="${s.id}">Alterar</button><button class="smallbtn" data-sponsor-delete="${s.id}">Excluir</button>`:''}</div>`).join('')}</div></section>`}
 
 function moneyBRL(value){return Number(value||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}
+
+function ensureFinanceCompactRowsV145(){
+  if(document.getElementById('financeCompactRowsV145'))return;
+  const st=document.createElement('style');
+  st.id='financeCompactRowsV145';
+  st.textContent=`
+    .finance-report-block{margin-top:10px!important}
+    .finance-report-table{width:100%!important;min-width:0!important;table-layout:fixed!important;border-collapse:collapse!important}
+    .finance-report-table th,.finance-report-table td{padding:6px 7px!important;font-size:12px!important;line-height:1.2!important;vertical-align:middle!important;height:auto!important;min-height:0!important}
+    .finance-report-table tbody tr{height:auto!important;min-height:0!important}
+    .finance-report-table th{text-align:left;white-space:nowrap}
+    .finance-report-table td:first-child,.finance-report-table td:last-child{white-space:nowrap}
+    .finance-report-table td:nth-child(2),.finance-report-table td:nth-child(3){overflow-wrap:anywhere}
+    @media(max-width:700px){.finance-report-table th,.finance-report-table td{padding:5px 4px!important;font-size:10.5px!important;line-height:1.15!important}}
+  `;
+  document.head.appendChild(st);
+}
+
 function financeView(){
   if(!isAdmin())return `<section class="panel"><h2>Acesso restrito</h2><p class="muted">Somente o administrador pode consultar e administrar o financeiro da Copa.</p></section>`;
   const rows=state.financeEntries||[];
@@ -755,6 +773,7 @@ function financeView(){
   </div>
   <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px;padding:13px 16px;background:#f0f4f3;border-radius:12px"><div style="font-size:19px;font-weight:800;color:#183b2b">▥ Relatórios financeiros</div><button class="secondary" type="button" data-finance-print>▤ Imprimir relatórios</button></div>
   <div id="financeReportTables" data-finance-report-root>
+  ${reportTable('Valores recebidos',received,'Nenhum valor recebido registrado.','🟢',{bg:'#eff8f0',border:'#d5ead8',color:'#176b35'})}
   ${reportTable('Valores a receber',receivable,'Nenhum valor pendente a receber.','🔵',{bg:'#eff6fd',border:'#d2e4f5',color:'#15518a'})}
   ${reportTable('Valores a pagar',payable,'Nenhuma conta pendente a pagar.','🔴',{bg:'#fff2f1',border:'#f3d6d3',color:'#a52d27'})}
   ${reportTable('Despesas pagas',paid,'Nenhuma despesa paga registrada.','⚪',{bg:'#f4f6f5',border:'#e0e6e2',color:'#475569'})}
@@ -767,30 +786,26 @@ function printFinanceReports(){
   const w=window.open('','_blank');
   if(!w){toast('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.','error');return;}
   const competition=state.competition?.name||'Campeonato';
-  const season=state.competition?.season||'';
   const styles=`<style>
-    @page{size:A4 portrait;margin:10mm}
-    *{box-sizing:border-box}
-    body{font-family:Arial,Helvetica,sans-serif;color:#1f2937;margin:0;font-size:10pt}
-    h1{font-size:18pt;color:#103b27;margin:0 0 4px}
-    .subtitle{font-size:10pt;color:#52645a;margin:0 0 14px}
-    .finance-report-block{margin:0 0 12px;border:1px solid #d8e2dc;border-radius:7px;overflow:hidden;break-inside:avoid}
-    .finance-report-block>div:first-child{padding:7px 9px!important}
+    @page{size:A4 portrait;margin:9mm}*{box-sizing:border-box}
+    body{font-family:Arial,Helvetica,sans-serif;color:#1f2937;margin:0;font-size:9pt}
+    h1{font-size:17pt;color:#103b27;margin:0 0 3px}.subtitle{font-size:9pt;color:#52645a;margin:0 0 10px}
+    .finance-report-block{margin:0 0 9px;border:1px solid #d8e2dc;border-radius:6px;overflow:hidden;break-inside:avoid}
+    .finance-report-block>div:first-child{padding:6px 8px!important}
     .finance-report-table{width:100%;border-collapse:collapse;table-layout:fixed}
-    .finance-report-table th,.finance-report-table td{border-bottom:1px solid #e1e7e3;padding:5px 6px!important;font-size:8.5pt!important;line-height:1.2!important;vertical-align:middle;height:auto!important;min-height:0!important}
-    .finance-report-table th{background:#f3f7f4;text-align:left;font-size:8pt!important}
+    .finance-report-table th,.finance-report-table td{border-bottom:1px solid #e1e7e3;padding:4px 5px!important;font-size:8pt!important;line-height:1.15!important;vertical-align:middle!important;height:auto!important;min-height:0!important}
+    .finance-report-table th{background:#f3f7f4;text-align:left;font-size:7.5pt!important}
+    .finance-report-table tr{height:auto!important;min-height:0!important;break-inside:avoid}
     .finance-report-table td:nth-child(1),.finance-report-table td:nth-child(4){white-space:nowrap}
     .finance-report-table td:nth-child(2),.finance-report-table td:nth-child(3){overflow-wrap:anywhere}
-    .finance-report-table tr{height:auto!important;min-height:0!important;break-inside:avoid}
-    .finance-report-table tr:last-child td{border-bottom:0}
-    #print-action{border:0;background:#087344;color:#fff;padding:10px 16px;border-radius:7px;font-weight:bold;margin:0 0 14px}
-    @media print{#print-action{display:none}}
+    #finance-print-action{border:0;background:#087344;color:#fff;padding:9px 14px;border-radius:6px;font-weight:bold;margin:0 0 12px}
+    @media print{#finance-print-action{display:none}}
   </style>`;
   w.document.open();
-  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><button id="print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)} ${esc(season)}</p>${root.innerHTML}</body></html>`);
-  w.document.close();
-  w.focus();
+  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><button id="finance-print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${root.innerHTML}</body></html>`);
+  w.document.close();w.focus();
 }
+
 function financeModal(id=''){
   if(!isAdmin())return;
   const item=id?(state.financeEntries||[]).find(x=>String(x.id)===String(id)):null;
@@ -3673,6 +3688,7 @@ function printCurrentReportV65(){
 
 function render(){
   ensureCopaStyles();
+  ensureFinanceCompactRowsV145();
   // Persistência feita em toda renderização, cobrindo navegação por menu, botões e relatórios.
   try{
     localStorage.setItem('ouro_prata_active_tab_v53',state.tab||'dashboard');
@@ -3938,7 +3954,8 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-db-refresh]')){await loadCompetitionData();render();toast('Banco de dados atualizado.','ok');return}
   if(t.matches('[data-db-export]')){await exportDatabaseSnapshot();return}
   if(t.matches('[data-db-tab]')){const tab=t.dataset.dbTab;let target=''+tab,rt=null;if(tab==='votacao_final'||tab==='votos_partidas'||tab==='votos_atletas'){target='relatorios';rt=tab}else if(tab==='sumula'){target='relatorios';rt='sumula'}else if(tab==='cartoes'){target='relatorios';rt='cartoes'}if(!(await navigateFromLive(target,rt)))return;return}
-  if(t.matches('[data-finance-print]')){e.preventDefault();printFinanceReports();return}\n  if(t.matches('[data-finance-new]')){financeModal();return}
+  if(t.matches('[data-finance-print]')){e.preventDefault();printFinanceReports();return}
+  if(t.matches('[data-finance-new]')){financeModal();return}
   if(t.matches('[data-finance-edit]')){financeModal(t.dataset.financeEdit);return}
   if(t.matches('[data-finance-save]')){await saveFinanceEntry(t.dataset.financeSave||'');return}
   if(t.matches('[data-finance-delete]')){await deleteFinanceEntry(t.dataset.financeDelete);return}
