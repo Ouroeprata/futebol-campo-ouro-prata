@@ -52,9 +52,7 @@ const hasUnsavedLineupChanges = () => state.tab==='ao_vivo' && !!state.selectedM
 const confirmLeaveLineup = async () => {
   if(!validateLineupStarterLimit()) return false
   if(!hasUnsavedLineupChanges()) return true
-  return await askConfirm('Você fez alterações na Súmula / Escalação que ainda não foram salvas.
-
-Deseja sair sem salvar a situação dos atletas?')
+  return await askConfirm('Você fez alterações na Súmula / Escalação que ainda não foram salvas.\n\nDeseja sair sem salvar a situação dos atletas?')
 }
 const navigateFromLive = async (tab, reportType=null) => {
   if(state.tab===tab && state.reportType===reportType) return true
