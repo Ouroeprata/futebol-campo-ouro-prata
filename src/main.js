@@ -1,4 +1,4 @@
-/* OURO E PRATA V156 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
+/* OURO E PRATA V157 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -3633,8 +3633,7 @@ function printCurrentReportV65(){
   const styles=[...document.querySelectorAll('link[rel="stylesheet"],style')].map(el=>{
     if(el.tagName==='LINK')return `<link rel="stylesheet" href="${String(el.href).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}">`;
     return `<style>${el.textContent.replace(/<\/style/gi,'<\\/style')}</style>`;
-  }).join('
-');
+  }).join('\n');
 
   const printCss=`
     @page{size:A4 portrait;margin:8mm}
