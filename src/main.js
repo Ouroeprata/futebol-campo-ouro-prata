@@ -1,4 +1,4 @@
-/* OURO E PRATA V157 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
+/* OURO E PRATA V158 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -581,7 +581,15 @@ async function generateGroupGames(){
 function openPhaseModal(){
   if(!canOperate())return;
   const standings=calcStandings().slice(0,8);
-  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="phaseModal"><div class="modalbox config-modal"><button class="close" data-close>×</button><div class="eyebrow">2ª FASE</div><h2>Criar fase eliminatória</h2><p class="muted">A configuração abaixo segue o modelo da competição: quartas 1º×8º, 2º×7º, 3º×6º e 4º×5º; depois semifinal e final pelos vencedores.</p><label>Nome da fase<input id="phaseName" value="2ª Fase" placeholder="Ex.: 2ª Fase"></label><label>Definir fase<select id="phaseType"><option value="quartas">Quartas de Final</option><option value="semifinal">Semifinal</option><option value="final">Final</option></select></label><label>Forma de disputa<select id="phaseFormat"><option value="general_1_8">Classificação geral — 1º × 8º, 2º × 7º, 3º × 6º, 4º × 5º</option><option value="general_1_4">Classificação geral — 1º × 4º e 2º × 3º</option><option value="group_qualifiers">Classificados por grupo — cruzar posições dos grupos</option><option value="winners_qf">Vencedores das Quartas — Jogo 1 × Jogo 4 e Jogo 2 × Jogo 3</option><option value="winner_semi">Vencedores das Semifinais — Jogo 1 × Jogo 2</option></select></label><label>Quantidade de classificados por grupo<input id="phaseQualifiers" type="number" min="1" max="32" value="${Number((state.competition?.phases||[]).find(p=>p?.type==='classificatoria')?.qualifiers_per_group)||2}"></label><label>Data/hora inicial (opcional)<input id="phaseDate" type="datetime-local"></label><div class="notice">Classificação geral disponível agora: <b>${standings.length}</b> equipe(s). Escolha a fórmula adequada ao número de classificados.</div><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-phase-create>🏆 Criar jogos da fase</button></div></div></div>`);
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="phaseModal"><div class="modalbox config-modal"><button class="close" data-close>×</button><div class="eyebrow">2ª FASE</div><h2>Criar fase eliminatória</h2><p class="muted">A configuração abaixo segue o modelo da competição: quartas 1º×8º, 2º×7º, 3º×6º e 4º×5º; depois semifinal e final pelos vencedores.</p><label>Nome da fase<input id="phaseName" value="2ª Fase" placeholder="Ex.: 2ª Fase"></label><label>Definir fase<select id="phaseType"><option value="quartas">Quartas de Final</option><option value="semifinal">Semifinal</option><option value="final">Final</option></select></label><label>Forma de disputa<select id="phaseFormat"><option value="general_1_8">Classificação geral — 1º × 8º, 2º × 7º, 3º × 6º, 4º × 5º</option><option value="general_1_4">Classificação geral — 1º × 4º e 2º × 3º</option><option value="group_qualifiers">Classificados por grupo — cruzar posições dos grupos</option><option value="group_cross_reverse">Grupo A × Grupo B — 1ºA×4ºB, 2ºA×3ºB, 3ºA×2ºB, 4ºA×1ºB</option><option value="group_cross_same">Grupo A × Grupo B — 1ºA×1ºB, 2ºA×2ºB etc.</option><option value="manual_winners">Escolher jogos de origem — vencedor ou perdedor</option><option value="winners_qf">Vencedores das Quartas — Jogo 1 × Jogo 4 e Jogo 2 × Jogo 3</option><option value="winner_semi">Vencedores das Semifinais — Jogo 1 × Jogo 2</option></select></label><label>Quantidade de classificados por grupo<input id="phaseQualifiers" type="number" min="1" max="32" value="${Number((state.competition?.phases||[]).find(p=>p?.type==='classificatoria')?.qualifiers_per_group)||2}"></label><label>Data/hora inicial (opcional)<input id="phaseDate" type="datetime-local"></label><div id="phaseManualSources" class="notice" style="display:none">
+  <b>Definir confrontos pelos jogos anteriores</b>
+  <p class="muted">Escolha o jogo de origem e se cada equipe será o vencedor ou perdedor. Configure os dois confrontos da nova fase.</p>
+  ${[1,2].map(n=>`<div class="phase-row" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0">
+    <label>Jogo lado A<select id="phaseSourceA${n}"><option value="">Selecione o jogo</option>${state.matches.filter(m=>m.phase_type&&m.phase_type!=='classificatoria').map(m=>`<option value="${m.id}">${esc(m.phase_name||roundLabel(m.phase_type))} — Jogo ${m.bracket_order||'?'}</option>`).join('')}</select><select id="phaseResultA${n}"><option value="winner">Vencedor</option><option value="loser">Perdedor</option></select></label>
+    <label>Jogo lado B<select id="phaseSourceB${n}"><option value="">Selecione o jogo</option>${state.matches.filter(m=>m.phase_type&&m.phase_type!=='classificatoria').map(m=>`<option value="${m.id}">${esc(m.phase_name||roundLabel(m.phase_type))} — Jogo ${m.bracket_order||'?'}</option>`).join('')}</select><select id="phaseResultB${n}"><option value="winner">Vencedor</option><option value="loser">Perdedor</option></select></label>
+  </div>`).join('')}
+</div>
+<div class="notice">Classificação geral disponível agora: <b>${standings.length}</b> equipe(s). Escolha a fórmula adequada ao número de classificados.</div><div class="modal-actions"><button class="secondary" data-close>Cancelar</button><button class="primary" data-phase-create>🏆 Criar jogos da fase</button></div></div></div>`);
 }
 
 async function createPhaseGames(){
@@ -609,6 +617,31 @@ async function createPhaseGames(){
     pairs=[{h:standings[0].team.id,a:standings[3].team.id,hs:'1º Classificado Geral',as:'4º Classificado Geral'},{h:standings[1].team.id,a:standings[2].team.id,hs:'2º Classificado Geral',as:'3º Classificado Geral'}];
   }else if(format==='group_qualifiers'){
     const q=Math.max(1,Math.min(32,Number(document.querySelector('#phaseQualifiers')?.value)||2));const groups=state.groups.slice().sort((a,b)=>a.position-b.position);const qualified=groups.map(g=>({g,rows:calcStandings(state.teams.filter(t=>String(t.group_id)===String(g.id)).map(t=>t.id)).slice(0,q)})).filter(x=>x.rows.length);if(qualified.length<2)return toast('São necessários pelo menos dois grupos com equipes classificadas.','error');const max=Math.min(...qualified.map(x=>x.rows.length));for(let pos=0;pos<max;pos++)for(let gi=0;gi<qualified.length;gi++)for(let gj=gi+1;gj<qualified.length;gj++)if(qualified[gi].rows[pos]&&qualified[gj].rows[pos])pairs.push({h:qualified[gi].rows[pos].team.id,a:qualified[gj].rows[pos].team.id,hs:`${pos+1}º ${qualified[gi].g.name}`,as:`${pos+1}º ${qualified[gj].g.name}`});if(!pairs.length)return toast('Não foi possível montar confrontos entre os grupos.','error');
+  }else if(format==='group_cross_reverse'||format==='group_cross_same'){
+    const groups=state.groups.slice().sort((a,b)=>a.position-b.position);
+    if(groups.length<2)return toast('São necessários pelo menos dois grupos.','error');
+    const groupA=groups[0],groupB=groups[1];
+    const aRows=calcStandings(state.teams.filter(t=>String(t.group_id)===String(groupA.id)).map(t=>t.id));
+    const bRows=calcStandings(state.teams.filter(t=>String(t.group_id)===String(groupB.id)).map(t=>t.id));
+    const q=Math.max(1,Math.min(32,Number(document.querySelector('#phaseQualifiers')?.value)||4));
+    if(aRows.length<q||bRows.length<q)return toast(`Os dois primeiros grupos precisam ter pelo menos ${q} equipes classificadas. Ajuste a quantidade de classificados.`,`error`);
+    for(let pos=0;pos<q;pos++){
+      const other=format==='group_cross_reverse'?(q-1-pos):pos;
+      pairs.push({h:aRows[pos].team.id,a:bRows[other].team.id,hs:`${pos+1}º ${groupA.name}`,as:`${other+1}º ${groupB.name}`});
+    }
+  }else if(format==='manual_winners'){
+    for(let n=1;n<=2;n++){
+      const a=document.querySelector(`#phaseSourceA${n}`)?.value;
+      const b=document.querySelector(`#phaseSourceB${n}`)?.value;
+      const ar=document.querySelector(`#phaseResultA${n}`)?.value||'winner';
+      const br=document.querySelector(`#phaseResultB${n}`)?.value||'winner';
+      if(!a||!b)return toast(`Selecione os dois jogos de origem do confronto ${n}.`,'error');
+      if(String(a)===String(b))return toast(`No confronto ${n}, selecione dois jogos diferentes.`,'error');
+      const am=state.matches.find(m=>String(m.id)===String(a));
+      const bm=state.matches.find(m=>String(m.id)===String(b));
+      if(!am||!bm)return toast('Um dos jogos de origem não foi encontrado.','error');
+      pairs.push({hm:a,am:b,hs:`${ar==='loser'?'Perdedor':'Vencedor'} ${am.phase_name||roundLabel(am.phase_type)} — Jogo ${am.bracket_order||'?'}`,as:`${br==='loser'?'Perdedor':'Vencedor'} ${bm.phase_name||roundLabel(bm.phase_type)} — Jogo ${bm.bracket_order||'?'}`,homeResult:ar,awayResult:br});
+    }
   }else if(format==='winners_qf'){
     const qf=state.matches.filter(m=>m.competition_id===state.competition.id&&m.phase_type==='quartas').sort((a,b)=>(a.bracket_order||0)-(b.bracket_order||0));
     if(qf.length<4)return toast('Crie primeiro as 4 partidas das Quartas de Final.','error');
@@ -671,7 +704,7 @@ async function syncKnockoutBracket(){
   ];
   const updates=[];
   for(const m of qf){
-    if(m.status!=='agendado')continue;
+    if(m.status!=='agendado'||(m.home_source&&!String(m.home_source).includes('Classificado Geral')))continue;
     const pair=rankingPairs[Math.max(0,Number(m.bracket_order||1)-1)];
     if(!pair)continue;
     const nextHome=pair[0]||null,nextAway=pair[1]||null;
@@ -690,14 +723,12 @@ async function syncKnockoutBracket(){
     if(!m||m.status!=='encerrado'||m.home_score===m.away_score)return null;
     return Number(m.home_score)>Number(m.away_score)?m.away_team_id:m.home_team_id;
   };
-  for(const m of matches.filter(x=>x.phase_type==='semifinal'||x.phase_type==='final')){
+  for(const m of matches.filter(x=>x.source_home_match_id||x.source_away_match_id)){
     if(m.status!=='agendado')continue;
-    const isThirdPlace=Number(m.bracket_order||1)===2 && m.phase_type==='final';
-    const sourceHome=m.source_home_match_id?matches.find(x=>String(x.id)===String(m.source_home_match_id)):null;
-    const sourceAway=m.source_away_match_id?matches.find(x=>String(x.id)===String(m.source_away_match_id)):null;
-    const resolve=isThirdPlace?loserOf:winnerOf;
-    const nextHome=m.source_home_match_id?resolve(m.source_home_match_id):m.home_team_id||null;
-    const nextAway=m.source_away_match_id?resolve(m.source_away_match_id):m.away_team_id||null;
+    const homeIsLoser=String(m.home_source||'').toLocaleLowerCase('pt-BR').startsWith('perdedor') || (m.phase_type==='final'&&Number(m.bracket_order||1)===2);
+    const awayIsLoser=String(m.away_source||'').toLocaleLowerCase('pt-BR').startsWith('perdedor') || (m.phase_type==='final'&&Number(m.bracket_order||1)===2);
+    const nextHome=m.source_home_match_id?(homeIsLoser?loserOf(m.source_home_match_id):winnerOf(m.source_home_match_id)):m.home_team_id||null;
+    const nextAway=m.source_away_match_id?(awayIsLoser?loserOf(m.source_away_match_id):winnerOf(m.source_away_match_id)):m.away_team_id||null;
     const homeReady=!m.source_home_match_id||!!nextHome;
     const awayReady=!m.source_away_match_id||!!nextAway;
     const finalHome=homeReady?nextHome:null;
@@ -4053,6 +4084,14 @@ document.addEventListener('change',async e=>{
     const type=e.target.value;
     const wanted={quartas:'general_1_8',semifinal:'winners_qf',final:'winner_semi'}[type];
     if(format&&wanted)format.value=wanted;
+  }
+  if(e.target?.matches('#phaseFormat')){
+    const box=document.querySelector('#phaseManualSources');
+    if(box)box.style.display=e.target.value==='manual_winners'?'block':'none';
+    if(e.target.value==='group_cross_reverse'){
+      const q=document.querySelector('#phaseQualifiers');
+      if(q)q.value='4';
+    }
   }
   const t=e.target;
   if(t.matches('[data-player-export-source]') || t.matches('[data-player-export-competition]')) await loadPlayerExportTeams();
