@@ -1,4 +1,4 @@
-/* OURO E PRATA V161 — INTERCALAÇÃO DOS JOGOS ENTRE GRUPOS. Base: V160. */
+/* OURO E PRATA V162 — INTERCALAÇÃO DOS JOGOS ENTRE GRUPOS. Base: V160. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -612,27 +612,31 @@ async function generateGroupGames(){
    // Monta uma fila independente para cada grupo e retira exatamente
    // um confronto por grupo a cada rodada, repetindo até esvaziar as filas.
    // Assim a ordem fica A1, B1, C1, A2, B2, C2... (sem blocos por grupo).
-   const groupQueues=groups.map(g=>{
+   // Ordena os times por nome e monta confrontos em rodadas dentro
+   // de cada grupo: (1 x 2), (3 x 4), (5 x 6)...
+   // Depois intercala as rodadas entre grupos: A(1x2), B(1x2),
+   // A(3x4), B(3x4). As demais combinações entram em rodadas seguintes.
+   const groupRounds=groups.map(g=>{
      const teams=state.teams
        .filter(t=>String(t.group_id)===String(g.id))
        .slice()
        .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
-     const queue=[];
-     for(let i=0;i<teams.length;i++){
-       for(let j=i+1;j<teams.length;j++){
-         queue.push({h:teams[i],a:teams[j],group:g.id});
+     const rounds=[];
+     for(let i=0;i<teams.length;i+=2){
+       const round=[];
+       if(teams[i+1]) round.push({h:teams[i],a:teams[i+1],group:g.id});
+       for(let j=i+2;j<teams.length;j++){
+         round.push({h:teams[i],a:teams[j],group:g.id});
+         round.push({h:teams[i+1],a:teams[j],group:g.id});
        }
+       if(round.length) rounds.push(round);
      }
-     return {groupId:g.id,queue};
-   }).filter(item=>item.queue.length);
-   let remaining=true;
-   while(remaining){
-     remaining=false;
-     for(const item of groupQueues){
-       if(item.queue.length){
-         pairs.push(item.queue.shift());
-         remaining=true;
-       }
+     return {groupId:g.id,rounds};
+   }).filter(item=>item.rounds.length);
+   const maxRounds=Math.max(0,...groupRounds.map(item=>item.rounds.length));
+   for(let round=0;round<maxRounds;round++){
+     for(const item of groupRounds){
+       for(const fixture of (item.rounds[round]||[])) pairs.push(fixture);
      }
    }
  }else{
@@ -644,7 +648,7 @@ async function generateGroupGames(){
  if(!pairs.length)return toast('Não há times suficientes vinculados aos grupos para gerar jogos.','error');
  if(legs===2)pairs=pairs.flatMap(p=>[p,{...p,h:p.a,a:p.h,returnLeg:true}]);
  const existing=state.matches.filter(m=>!m.phase_type||m.phase_type==='classificatoria');
- if(!await askConfirm(`${existing.length?`Já existem ${existing.length} jogos. `:''}Gerar ${pairs.length} novos jogos em sequência alternada entre os grupos (um jogo de cada grupo por vez; ${legs===2?'ida e volta':'somente ida'})?`))return;
+ if(!await askConfirm(`${existing.length?`Já existem ${existing.length} jogos. `:''}Gerar ${pairs.length} novos jogos em sequência alternada entre os grupos (jogos organizados por rodadas de equipes dentro de cada grupo e alternados entre os grupos; ${legs===2?'ida e volta':'somente ida'})?`))return;
  const rows=pairs.map((p,i)=>{
    let scheduled_at=null;
    if(cursor){scheduled_at=cursor.toISOString();cursor=nextScheduledDate(cursor,interval,unit,weekday);}
