@@ -1,4 +1,4 @@
-/* OURO E PRATA V163 — INTERCALAÇÃO PARTIDA A PARTIDA ENTRE GRUPOS. Base: V160. */
+/* OURO E PRATA V164 — PRIMEIRA RODADA POR PARES E GRUPOS INTERCALADOS. Base: V160. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -620,16 +620,35 @@ async function generateGroupGames(){
      const teams=state.teams
        .filter(t=>String(t.group_id)===String(g.id))
        .slice()
-       .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
+       .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{numeric:true,sensitivity:'base'}));
      const rounds=[];
+     // Primeira rodada: confrontos entre equipes vizinhas na ordem:
+     // 1x2, 3x4, 5x6... exatamente como solicitado.
+     const firstRound=[];
      for(let i=0;i<teams.length;i+=2){
-       const round=[];
-       if(teams[i+1]) round.push({h:teams[i],a:teams[i+1],group:g.id});
-       for(let j=i+2;j<teams.length;j++){
-         round.push({h:teams[i],a:teams[j],group:g.id});
-         round.push({h:teams[i+1],a:teams[j],group:g.id});
+       if(teams[i+1])firstRound.push({h:teams[i],a:teams[i+1],group:g.id});
+     }
+     if(firstRound.length)rounds.push(firstRound);
+     // Demais confrontos: distribuir em rodadas sem repetir uma equipe
+     // dentro da mesma rodada, mantendo todos os pares uma única vez.
+     const remaining=[];
+     for(let i=0;i<teams.length;i++){
+       for(let j=i+1;j<teams.length;j++){
+         if(j===i+1 && i%2===0)continue; // já está na primeira rodada
+         remaining.push({h:teams[i],a:teams[j],group:g.id});
        }
-       if(round.length) rounds.push(round);
+     }
+     for(const fixture of remaining){
+       let roundIndex=1;
+       while(true){
+         if(!rounds[roundIndex])rounds[roundIndex]=[];
+         const used=new Set(rounds[roundIndex].flatMap(x=>[String(x.h.id),String(x.a.id)]));
+         if(!used.has(String(fixture.h.id))&&!used.has(String(fixture.a.id))){
+           rounds[roundIndex].push(fixture);
+           break;
+         }
+         roundIndex++;
+       }
      }
      return {groupId:g.id,rounds};
    }).filter(item=>item.rounds.length);
@@ -654,7 +673,7 @@ async function generateGroupGames(){
  if(!pairs.length)return toast('Não há times suficientes vinculados aos grupos para gerar jogos.','error');
  if(legs===2)pairs=pairs.flatMap(p=>[p,{...p,h:p.a,a:p.h,returnLeg:true}]);
  const existing=state.matches.filter(m=>!m.phase_type||m.phase_type==='classificatoria');
- if(!await askConfirm(`${existing.length?`Já existem ${existing.length} jogos. `:''}Gerar ${pairs.length} novos jogos em sequência alternada entre os grupos (jogos organizados por rodadas de equipes dentro de cada grupo e alternados entre os grupos; ${legs===2?'ida e volta':'somente ida'})?`))return;
+ if(!await askConfirm(`${existing.length?`Já existem ${existing.length} jogos. `:''}Gerar ${pairs.length} novos jogos em sequência alternada entre os grupos (primeira rodada 1x2, 3x4, 5x6 em cada grupo e rodadas seguintes sem repetir equipe, intercaladas entre grupos; ${legs===2?'ida e volta':'somente ida'})?`))return;
  const rows=pairs.map((p,i)=>{
    let scheduled_at=null;
    if(cursor){scheduled_at=cursor.toISOString();cursor=nextScheduledDate(cursor,interval,unit,weekday);}
