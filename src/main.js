@@ -1,4 +1,4 @@
-/* OURO E PRATA V158 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
+/* OURO E PRATA V159 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -148,10 +148,11 @@ async function load(){
   state.competitions=cr.data||[]
   if(!state.competitions.length){state.competition=null;state.matches=[];state.teams=[];state.players=[];state.groups=[];state.sponsors=[];state.media=[];state.allEvents=[];state.loading=false;render();return}
   const saved=localStorage.getItem('ouro_prata_competition_id')
-  // V74: ao abrir o site, prioriza sempre o campeonato marcado como Ativo.
-  // O campeonato Em preparação só será usado se não houver nenhum Ativo.
+  // V159: mantém o campeonato que o usuário estava consultando.
+  // O campeonato Ativo só é usado como padrão quando ainda não existe uma seleção salva.
+  const savedCompetition=state.competitions.find(x=>String(x.id)===String(saved))
   const activeCompetition=state.competitions.find(x=>String(x.status||'').trim().toLowerCase()==='active')
-  state.competition=activeCompetition||state.competitions.find(x=>x.id===saved)||state.competitions[0]
+  state.competition=savedCompetition||activeCompetition||state.competitions[0]
   await loadCompetitionData();
   if(state.tab==='ao_vivo' && savedMatchId){
     await loadMatchDetails(savedMatchId,false);
@@ -213,7 +214,10 @@ async function loadCompetitionData(){
 async function switchCompetition(id){
   const next=state.competitions.find(x=>x.id===id); if(!next)return
   if(!(await confirmLeaveLineup())) return
-  state.competition=next; state.tab='dashboard'; state.reportType=null; state.lineupDirty=false
+  state.competition=next
+  // Persiste imediatamente a escolha para que o recarregamento mantenha este campeonato.
+  localStorage.setItem('ouro_prata_competition_id',String(next.id))
+  state.tab='dashboard'; state.reportType=null; state.lineupDirty=false
   await loadCompetitionData(); await loadYoutubeStreams(); render()
 }
 async function loadMatchDetails(id, doRender=true){
