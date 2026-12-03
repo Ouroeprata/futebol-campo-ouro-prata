@@ -1,4 +1,4 @@
-/* OURO E PRATA V162 — INTERCALAÇÃO DOS JOGOS ENTRE GRUPOS. Base: V160. */
+/* OURO E PRATA V163 — INTERCALAÇÃO PARTIDA A PARTIDA ENTRE GRUPOS. Base: V160. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -635,8 +635,14 @@ async function generateGroupGames(){
    }).filter(item=>item.rounds.length);
    const maxRounds=Math.max(0,...groupRounds.map(item=>item.rounds.length));
    for(let round=0;round<maxRounds;round++){
-     for(const item of groupRounds){
-       for(const fixture of (item.rounds[round]||[])) pairs.push(fixture);
+     // Intercala partida a partida entre os grupos, e não bloco a bloco.
+     // Exemplo: A jogo 1, B jogo 1, A jogo 2, B jogo 2...
+     const maxFixturesInRound=Math.max(0,...groupRounds.map(item=>(item.rounds[round]||[]).length));
+     for(let fixtureIndex=0;fixtureIndex<maxFixturesInRound;fixtureIndex++){
+       for(const item of groupRounds){
+         const fixture=(item.rounds[round]||[])[fixtureIndex];
+         if(fixture)pairs.push(fixture);
+       }
      }
    }
  }else{
