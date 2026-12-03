@@ -1,4 +1,4 @@
-/* OURO E PRATA V160 — CORREÇÃO DE SINTAXE DO BUILD E RESTAURAÇÃO FINANCEIRO. Base: V155. */
+/* OURO E PRATA V161 — INTERCALAÇÃO DOS JOGOS ENTRE GRUPOS. Base: V160. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -609,9 +609,32 @@ async function generateGroupGames(){
  const groups=state.groups.slice().sort((a,b)=>a.position-b.position);
  let pairs=[];
  if(mode==='same'){
-   const perGroup=groups.map(g=>{const teams=state.teams.filter(t=>String(t.group_id)===String(g.id));const list=[];for(let i=0;i<teams.length;i++)for(let j=i+1;j<teams.length;j++)list.push({h:teams[i],a:teams[j],group:g.id});return list;});
-   const max=Math.max(0,...perGroup.map(x=>x.length));
-   for(let round=0;round<max;round++)for(const list of perGroup)if(list[round])pairs.push(list[round]);
+   // Monta uma fila independente para cada grupo e retira exatamente
+   // um confronto por grupo a cada rodada, repetindo até esvaziar as filas.
+   // Assim a ordem fica A1, B1, C1, A2, B2, C2... (sem blocos por grupo).
+   const groupQueues=groups.map(g=>{
+     const teams=state.teams
+       .filter(t=>String(t.group_id)===String(g.id))
+       .slice()
+       .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
+     const queue=[];
+     for(let i=0;i<teams.length;i++){
+       for(let j=i+1;j<teams.length;j++){
+         queue.push({h:teams[i],a:teams[j],group:g.id});
+       }
+     }
+     return {groupId:g.id,queue};
+   }).filter(item=>item.queue.length);
+   let remaining=true;
+   while(remaining){
+     remaining=false;
+     for(const item of groupQueues){
+       if(item.queue.length){
+         pairs.push(item.queue.shift());
+         remaining=true;
+       }
+     }
+   }
  }else{
    const active=groups.filter(g=>state.teams.some(t=>String(t.group_id)===String(g.id)));
    const lists=active.map(g=>state.teams.filter(t=>String(t.group_id)===String(g.id)));
@@ -621,7 +644,7 @@ async function generateGroupGames(){
  if(!pairs.length)return toast('Não há times suficientes vinculados aos grupos para gerar jogos.','error');
  if(legs===2)pairs=pairs.flatMap(p=>[p,{...p,h:p.a,a:p.h,returnLeg:true}]);
  const existing=state.matches.filter(m=>!m.phase_type||m.phase_type==='classificatoria');
- if(!await askConfirm(`${existing.length?`Já existem ${existing.length} jogos. `:''}Gerar ${pairs.length} novos jogos, intercalados entre os grupos (${legs===2?'ida e volta':'somente ida'})?`))return;
+ if(!await askConfirm(`${existing.length?`Já existem ${existing.length} jogos. `:''}Gerar ${pairs.length} novos jogos em sequência alternada entre os grupos (um jogo de cada grupo por vez; ${legs===2?'ida e volta':'somente ida'})?`))return;
  const rows=pairs.map((p,i)=>{
    let scheduled_at=null;
    if(cursor){scheduled_at=cursor.toISOString();cursor=nextScheduledDate(cursor,interval,unit,weekday);}
