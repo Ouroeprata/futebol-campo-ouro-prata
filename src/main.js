@@ -1,4 +1,4 @@
-/* OURO E PRATA V166 — PRIMEIRA RODADA POR PARES E GRUPOS INTERCALADOS. Base: V160. */
+/* OURO E PRATA V167 — PRIMEIRA RODADA POR PARES E GRUPOS INTERCALADOS. Base: V160. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -207,6 +207,8 @@ async function loadCompetitionData(){
   state.selectionBallots=sb.error?[]:(sb.data||[]);
   syncVotingResetState();
   state.matches.sort((x,y)=>new Date(x.scheduled_at||0)-new Date(y.scheduled_at||0))
+  // Garante que a Final exista assim que as duas semifinais forem cadastradas.
+  await ensureFinalMatch();
   await ensureThirdPlaceMatch();
   await syncKnockoutBracket();
 }
@@ -782,6 +784,33 @@ async function createPhaseGames(){
   const res=await supabase.from('matches').insert(rows);
   if(res.error)return toast(res.error.message,'error');
   document.querySelector('#phaseModal')?.remove();await load();toast(`${rows.length} jogo(s) de ${roundLabel(phaseType)} criado(s) com sucesso.`);
+}
+
+async function ensureFinalMatch(){
+  if(!state.competition)return;
+  const matches=state.matches.filter(m=>m.competition_id===state.competition.id);
+  const semi=matches.filter(m=>m.phase_type==='semifinal').sort((a,b)=>(a.bracket_order||0)-(b.bracket_order||0));
+  const finalExists=matches.some(m=>m.phase_type==='final' && Number(m.bracket_order||1)===1);
+  if(semi.length<2 || finalExists)return;
+  const row={
+    competition_id:state.competition.id,
+    phase_name:'Final',
+    phase_type:'final',
+    bracket_order:1,
+    home_team_id:null,
+    away_team_id:null,
+    home_source:'Vencedor Semifinal 1',
+    away_source:'Vencedor Semifinal 2',
+    source_home_match_id:semi[0].id,
+    source_away_match_id:semi[1].id,
+    scheduled_at:null,
+    status:'agendado',
+    home_score:0,
+    away_score:0
+  };
+  const res=await supabase.from('matches').insert(row).select().single();
+  if(res.error){console.error('Não foi possível criar a Final automaticamente:',res.error);return;}
+  state.matches.push(res.data);
 }
 
 async function ensureThirdPlaceMatch(){
