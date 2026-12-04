@@ -1,4 +1,4 @@
-/* OURO E PRATA V171 — LEMBRETES DA SELEÇÃO DA COPA EM VERMELHO CLARO E NEGRITO. Base: V168. */
+/* OURO E PRATA V170 — LEMBRETES DA SELEÇÃO DA COPA EM VERMELHO CLARO E NEGRITO. Base: V168. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1172,16 +1172,7 @@ function voteDeviceId(){
 function voteLocalKey(type){return `ouro_prata_vote_${state.competition?.id||'sem'}_${type}`}
 function localVote(type){return localStorage.getItem(voteLocalKey(type))||''}
 function finalMatch(){return state.matches.find(m=>m.phase_type==='final'&&Number(m.bracket_order||1)===1)||state.matches.find(m=>m.phase_type==='final'&&m.phase_name!=='3º Lugar')||null}
-function publicVoteCounts(type){
-  const out={};
-  let rows=(state.publicVotes||[]).filter(v=>v.vote_type===type);
-  if(type==='final'){
-    const fm=finalMatch();
-    rows=fm?rows.filter(v=>isEligibleMatchVoter(fm.id,v.player_id)):[];
-  }
-  rows.forEach(v=>out[v.player_id]=Number(v.total)||0);
-  return out;
-}
+function publicVoteCounts(type){const out={};(state.publicVotes||[]).filter(v=>v.vote_type===type).forEach(v=>out[v.player_id]=Number(v.total)||0);return out}
 function publicVotingCandidates(type){
   if(type==='campeonato')return state.players.slice().sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
   const fm=finalMatch(); if(!fm?.home_team_id||!fm?.away_team_id)return [];
@@ -1239,7 +1230,7 @@ function matchVotingView(){
       }).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
       const localKey=`ouro_prata_match_vote_${state.competition.id}_${m.id}_${team.id}`;
       const already=false; // Supabase é a fonte da verdade; após reset, aparelhos podem votar novamente.
-      const teamVotes=votes.filter(v=>String(v.match_id)===String(m.id)&&String(v.team_id)===String(team.id)&&isEligibleMatchVoter(m.id,v.player_id));
+      const teamVotes=votes.filter(v=>String(v.match_id)===String(m.id)&&String(v.team_id)===String(team.id));
       const countByPlayer={};teamVotes.forEach(v=>{countByPlayer[String(v.player_id)]=(countByPlayer[String(v.player_id)]||0)+1});
       const adminMode=adminAfterClose;
       const radioDisabled=admin||already||!open;
@@ -1250,7 +1241,7 @@ function matchVotingView(){
       const hiddenNotice='';
       return `<div class="match-vote-team"><h4>${flag(team.name)} ${esc(team.name)}</h4>${hiddenNotice}${candidatesVisible?(choices||'<p class="muted">Nenhum atleta apto para votação: confira a Súmula / Escalação e marque os atletas como Titular ou Reserva.</p>'):''}${candidatesVisible?action:''}${already&&!adminMode?'<small class="public-vote-status">Este aparelho já votou nesta equipe nesta partida.</small>':''}</div>`;
     }).join('');
-    const matchTotal=votes.filter(v=>String(v.match_id)===String(m.id)&&isEligibleMatchVoter(m.id,v.player_id)).length;
+    const matchTotal=votes.filter(v=>String(v.match_id)===String(m.id)).length;
     if(!open&&!admin){
       return '';
     }
@@ -1425,7 +1416,7 @@ function scorersAllPhases(){
   return map;
 }
 function votesByAthleteReport(){
-  const matchVotes=eligibleMatchVotes();
+  const matchVotes=state.matchPublicVotes||[];
   const matchCounts=new Map(),grouped=new Map(),leaders=new Map(),computedCounts=new Map();
   matchVotes.forEach(v=>{
     const id=String(v.player_id||'');if(!id)return;
@@ -1449,7 +1440,7 @@ function votesByAthleteReport(){
   return `<div class="report-voting-summary"><span>Total de votos registrados: <b>${total.toLocaleString('pt-BR')}</b></span><span>Votos computados: <b>${computedTotal.toLocaleString('pt-BR')}</b></span><span>Atletas que receberam votos: <b>${voted}</b></span><span>Atletas cadastrados: <b>${rows.length}</b></span></div><div class="tablewrap"><table class="report-compact-table report-voting-table"><colgroup><col style="width:4%"><col style="width:22%"><col style="width:13%"><col style="width:18%"><col style="width:13%"><col style="width:10%"><col style="width:10%"><col style="width:10%"></colgroup><thead><tr><th>#</th><th><button type="button" class="vote-sort-trigger" data-vote-sort="1">Atleta ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="2">Apelido ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="3">Equipe ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="4">Votos por partida ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="5">Votos computados ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="6">Votos da final ↕</button></th><th><button type="button" class="vote-sort-trigger" data-vote-sort="7">Total ↕</button></th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.p.full_name||r.p.name||'—')}</td><td>${esc(r.p.nickname||'—')}</td><td>${flag(teamName(r.p.team_id))} ${esc(teamName(r.p.team_id))}</td><td>${r.partida}</td><td><b>${r.computados}</b></td><td>${r.final}</td><td><b>${r.total}</b></td></tr>`).join('')||'<tr><td colspan="8" class="muted">Nenhum atleta cadastrado.</td></tr>'}</tbody></table></div><p class="muted">Votos por partida mostra a quantidade de votos públicos recebidos. Votos computados considera 1 voto para o atleta mais votado de cada equipe em cada partida; em caso de empate, cada atleta empatado recebe 1. Votos da final mantém a contagem da votação final. O Total permanece como a soma dos votos públicos por partida e da final, sem somar novamente os votos computados. Atletas sem votos aparecem com zero.</p>`;
 }
 function votesByMatchReport(){
-  const votes=eligibleMatchVotes(),grouped=new Map(),leaders=new Map();
+  const votes=state.matchPublicVotes||[],grouped=new Map(),leaders=new Map();
   votes.forEach(v=>{const key=[v.match_id,v.team_id,v.player_id].map(String).join('|');if(!grouped.has(key))grouped.set(key,{match:state.matches.find(m=>String(m.id)===String(v.match_id)),matchId:String(v.match_id),teamId:v.team_id,playerId:v.player_id,total:0});grouped.get(key).total++});
   for(const r of grouped.values()){const key=[r.matchId,String(r.teamId)].join('|');leaders.set(key,Math.max(leaders.get(key)||0,r.total));}
   const rows=[...grouped.values()].map(r=>({...r,computed:r.total>0&&r.total===leaders.get([r.matchId,String(r.teamId)].join('|'))?1:0})).sort((a,b)=>new Date(b.match?.scheduled_at||0)-new Date(a.match?.scheduled_at||0)||teamName(a.teamId).localeCompare(teamName(b.teamId),'pt-BR')||b.total-a.total||playerName(a.playerId).localeCompare(playerName(b.playerId),'pt-BR'));
@@ -1508,16 +1499,7 @@ function copaSelectionReport(){
   return `<div class="report-voting-summary"><span>Votos Ouro + Prata: <b>${ballots.filter(x=>x.selection_type==='ouro_prata').length}</b></span><span>Votos Diamante: <b>${ballots.filter(x=>x.selection_type==='diamante').length}</b></span><span>Total de participações: <b>${ballots.length}</b></span></div>${renderCategory('ouro_prata','Seleção Ouro + Prata')}${renderCategory('diamante','Seleção Diamante')}<p class="muted">Cada voto confirmado corresponde a uma seleção de 11 atletas. A quantidade exibida para cada atleta representa o número de cédulas em que ele foi escolhido.</p>`;
 }
 
-
-function isEligibleMatchVoter(matchId,playerId){
-  const status=String(getCurrentSubstitutionStatusMap(matchId)[String(playerId)]||'').trim().toLowerCase();
-  return status==='titular'||status==='reserva';
-}
-function eligibleMatchVotes(){
-  return (state.matchPublicVotes||[]).filter(v=>isEligibleMatchVoter(v.match_id,v.player_id));
-}
-
-function votingReport(type){let source=(state.publicVotes||[]).filter(v=>v.vote_type===type);if(type==='final'){const fm=finalMatch();source=fm?source.filter(v=>isEligibleMatchVoter(fm.id,v.player_id)):[]}const rows=source.map(v=>{const p=state.players.find(x=>String(x.id)===String(v.player_id));return {p,votes:Number(v.total||0)}}).filter(x=>x.p).sort((a,b)=>b.votes-a.votes||playerName(a.p.id).localeCompare(playerName(b.p.id)));const total=rows.reduce((a,x)=>a+x.votes,0);return `<div class="report-voting-summary"><span>Total de votos: <b>${total}</b></span><span>Participantes votados: <b>${rows.length}</b></span></div><div class="tablewrap"><table class="report-compact-table report-voting-table"><thead><tr><th>#</th><th>Atleta</th><th>Equipe</th><th>Categoria</th><th>Votos</th><th>%</th></tr></thead><tbody>${rows.map((x,i)=>{const pct=total?((x.votes*100)/total).toFixed(1).replace('.',','):'0,0';return `<tr><td>${i+1}</td><td>${esc(playerName(x.p.id))}</td><td>${flag(teamName(x.p.team_id))} ${esc(teamName(x.p.team_id))}</td><td>${esc(cat(x.p.category)||'')}</td><td><b>${x.votes}</b></td><td>${pct}%</td></tr>`}).join('')||'<tr><td colspan="6" class="muted">Nenhum voto registrado.</td></tr>'}</tbody></table></div>`}
+function votingReport(type){const rows=(state.publicVotes||[]).filter(v=>v.vote_type===type).map(v=>{const p=state.players.find(x=>String(x.id)===String(v.player_id));return {p,votes:Number(v.total||0)}}).filter(x=>x.p).sort((a,b)=>b.votes-a.votes||playerName(a.p.id).localeCompare(playerName(b.p.id)));const total=rows.reduce((a,x)=>a+x.votes,0);return `<div class="report-voting-summary"><span>Total de votos: <b>${total}</b></span><span>Participantes votados: <b>${rows.length}</b></span></div><div class="tablewrap"><table class="report-compact-table report-voting-table"><thead><tr><th>#</th><th>Atleta</th><th>Equipe</th><th>Categoria</th><th>Votos</th><th>%</th></tr></thead><tbody>${rows.map((x,i)=>{const pct=total?((x.votes*100)/total).toFixed(1).replace('.',','):'0,0';return `<tr><td>${i+1}</td><td>${esc(playerName(x.p.id))}</td><td>${flag(teamName(x.p.team_id))} ${esc(teamName(x.p.team_id))}</td><td>${esc(cat(x.p.category)||'')}</td><td><b>${x.votes}</b></td><td>${pct}%</td></tr>`}).join('')||'<tr><td colspan="6" class="muted">Nenhum voto registrado.</td></tr>'}</tbody></table></div>`}
 if(type==='votos_campeonato')return '';if(type==='votos_partidas')body=votesByMatchReport();if(type==='votacao_final')body=votingReport('final');if(type==='selecao_copa')body=copaSelectionReport();if(type==='votos_atletas')body=votesByAthleteReport();if(type==='cartoes')body=cartoesReport();if(type==='classificacao')body=standingsTable(calcStandings());if(type==='grupos'){const activeTeamIds=new Set(state.matches.flatMap(m=>[m.home_team_id,m.away_team_id].filter(Boolean)));const activeGroups=state.groups.slice().sort((a,b)=>a.position-b.position).filter(g=>state.teams.some(t=>t.group_id===g.id&&activeTeamIds.has(t.id)));body=activeGroups.map(g=>{const teamIds=state.teams.filter(t=>t.group_id===g.id&&activeTeamIds.has(t.id)).map(t=>t.id);return `<h3>${esc(g.name)}</h3>${standingsTable(calcStandings(teamIds))}`}).join('')||'<div class="empty">Nenhum grupo com jogos cadastrados.</div>';}const printBtn='<button class="primary no-print" data-report-print>🖨️ Imprimir / Salvar PDF</button>';return `<div class="report-preview"><div class="report-title-row"><h2>${title}</h2>${printBtn}</div>${body}</div>`}
 function ensureSuspendedReportStyle(){if(document.getElementById('report-suspended-style'))return;const st=document.createElement('style');st.id='report-suspended-style';st.textContent='.report-suspended-label{color:#b42318;font-weight:800;white-space:nowrap}';document.head.appendChild(st)}
 function sumulaReport(m){ensureSuspendedReportStyle();if(!m)return '<div class="empty">Selecione uma partida para gerar a súmula.</div>';const h=teamName(m.home_team_id),a=teamName(m.away_team_id);const ref=(id)=>state.referees.find(r=>r.id===id)?.name||'—';const status=matchStatusLabel(m.status);const typeLabel=e=>({gol:'⚽ Gol',gol_contra:'🥅 Gol Contra',cartao_amarelo:'🟨 Cartão Amarelo',cartao_vermelho:'🟥 Cartão Vermelho',substituicao:'🔄 Substituição',incidente:'Incidente'})[e.type]||e.type;const eventRows=state.events.slice().sort((x,y)=>{const hx=x.half==='2T'?2:1,hy=y.half==='2T'?2:1;return hx-hy||(((x.minute||0)*60+(x.second||0))-((y.minute||0)*60+(y.second||0)))}).map(e=>{const team=teamName(e.team_id);const player=e.player_id?playerName(e.player_id):'';let detail=e.description||player||'—';if(e.type==='substituicao'&&e.related_player_id)detail=`Sai: ${playerName(e.player_id)||'—'} • Entra: ${playerName(e.related_player_id)||'—'}`;const halfLabel=e.half==='2T'?'2º T':'1º T';return `<tr><td><b>${halfLabel} • ${String(e.minute||0).padStart(2,'0')}:${String(e.second||0).padStart(2,'0')}</b></td><td>${typeLabel(e)}</td><td>${esc(team)}</td><td>${esc(detail)}</td></tr>`}).join('');const lineupRows=(teamId)=>state.players.filter(p=>p.team_id===teamId).sort((x,y)=>(Number(x.shirt_number)||999)-(Number(y.shirt_number)||999)).map(p=>{const lineup=state.lineups.find(x=>String(x.player_id)===String(p.id));const suspended=lineup?.status==='suspenso';const playerLabel=`${esc(p.full_name||p.name)}${suspended?' <strong class="report-suspended-label">(SUSPENSO)</strong>':''}`;return `<tr><td><b>${p.shirt_number||'—'}</b></td><td>${playerLabel}</td><td>${esc(p.nickname||'—')}</td><td>${esc(cat(p.category))}</td><td>${age(p.birth_date)}</td></tr>`}).join('');return `<div class="report-preview sumula-print"><div class="sumula-match"><div><b>${flag(h)} ${esc(h)}</b><strong>${m.home_score||0} × ${m.away_score||0}</strong><b>${esc(a)} ${flag(a)}</b></div><p><b>Status:</b> ${status} &nbsp; <b>Data:</b> ${fmtDate(m.scheduled_at)} &nbsp; <b>Campo:</b> ${esc(m.field_name||'—')}</p></div><div class="sumula-officials"><b>Arbitragem:</b> Árbitro: ${esc(ref(m.referee_id))} • Assistente 1: ${esc(ref(m.assistant_1_id))} • Assistente 2: ${esc(ref(m.assistant_2_id))} • Mesário: ${esc(ref(m.fourth_official_id))}</div><div class="sumula-grid sumula-grid-stacked"><div><h3>${flag(h)} ${esc(h)}</h3><table class="sumula-roster-table"><colgroup><col style="width:5%"><col style="width:40%"><col style="width:20%"><col style="width:23%"><col style="width:12%"></colgroup><tr><th>Nº</th><th>NOME COMPLETO</th><th>APELIDO</th><th>CATEGORIA</th><th>IDADE</th></tr>${lineupRows(m.home_team_id)}</table></div><div><h3>${flag(a)} ${esc(a)}</h3><table class="sumula-roster-table"><colgroup><col style="width:5%"><col style="width:40%"><col style="width:20%"><col style="width:23%"><col style="width:12%"></colgroup><tr><th>Nº</th><th>NOME COMPLETO</th><th>APELIDO</th><th>CATEGORIA</th><th>IDADE</th></tr>${lineupRows(m.away_team_id)}</table></div></div><h3>Eventos da partida</h3><table><tr><th>Tempo</th><th>Evento</th><th>Equipe</th><th>Detalhes</th></tr>${eventRows||'<tr><td colspan="4">Nenhuma ocorrência registrada.</td></tr>'}</table></div>`}
