@@ -1045,19 +1045,7 @@ function printFinanceReports(){
       .finance-report-table{width:100%!important;table-layout:fixed!important}
       .finance-report-table tr{break-inside:avoid!important;page-break-inside:avoid!important}
     }
-  
-.copa-position-reminder{
-  background:#ffe3e3;
-  border:1px solid #f3aaaa;
-  border-left:5px solid #d94848;
-  border-radius:10px;
-  padding:12px 14px;
-  margin:12px 0;
-  color:#7f1d1d;
-  font-weight:700;
-}
-.copa-position-reminder p{margin:3px 0;font-weight:700}
-</style>`;
+  </style>`;
   w.document.open();
   w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><div class="print-page"><button id="finance-print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${summary?summary.innerHTML:''}${root.innerHTML}</div></body></html>`);
   w.document.close();
@@ -1356,7 +1344,7 @@ function copaSelectionView(){
   const win=copaSelectionWindow(type),players=copaSelectionCandidates(type),ballots=(state.selectionBallots||[]).filter(x=>x.selection_type===type),already=ballots.some(x=>x.device_id===device),counts={};
   ballots.forEach(b=>(Array.isArray(b.player_ids)?b.player_ids:[]).forEach(id=>{const key=String(id);counts[key]=(counts[key]||0)+1;}));
   const rows=players.map(p=>`<label class="copa-player"><input type="checkbox" name="copa-${type}" value="${esc(p.id)}" data-copa-goalkeeper="${copaIsGoalkeeper(p)?'1':'0'}" ${!win.open||already?'disabled':''}><span><b>${esc(p.full_name||p.name||'—')}</b><small>${esc(p.nickname||'')} · ${esc(p.position||'Posição não informada')} · ${esc(cat(p.category))} · ${esc(teamName(p.team_id))}</small></span><em>${counts[p.id]||0} voto(s)</em></label>`).join('');
-  return `<article class="panel copa-card"><div class="panelhead"><div><h2>${label}</h2><p class="muted">${win.label}</p></div>${isAdmin()?`<button class="secondary" data-copa-config="${type}">⚙️ Período</button>`:''}</div><p class="muted">${players.length} atletas elegíveis · ${ballots.length} votos registrados</p>${already?'<div class="notice">Este dispositivo já votou nesta seleção.</div>':win.open?`<div class="copa-position-reminder"><p><b>Marque exatamente 11 atletas, sendo obrigatoriamente 1 goleiro:</b></p><p><b>Lembrete: Procurar fazer a Votação por posição do Atleta</b></p></div><div class="copa-list">${rows||'<div class="empty">Nenhum atleta elegível.</div>'}</div><div class="copa-actions"><b data-copa-count="${type}">0 de 11 selecionados · 0/1 goleiro</b><button class="primary" data-copa-submit="${type}" disabled>Confirmar seleção</button></div>`:'<div class="notice">Votação indisponível no momento.</div>'}${isAdmin()?`<details><summary>Apuração — administrador</summary><ol>${Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,11).map(([id,n])=>`<li>${esc(playerName(id))}: ${n}</li>`).join('')||'<li>Sem votos.</li>'}</ol></details>`:''}</article>`;
+  return `<article class="panel copa-card"><div class="panelhead"><div><h2>${label}</h2><p class="muted">${win.label}</p></div>${isAdmin()?`<button class="secondary" data-copa-config="${type}">⚙️ Período</button>`:''}</div><p class="muted">${players.length} atletas elegíveis · ${ballots.length} votos registrados</p>${already?'<div class="notice">Este dispositivo já votou nesta seleção.</div>':win.open?`<p>Marque exatamente 11 atletas, sendo <b>obrigatoriamente 1 goleiro</b>:</p><div style="background:#ffe3e3;color:#8f1d1d;border:1px solid #f5b7b7;border-radius:8px;padding:10px 12px;margin:8px 0 12px;font-weight:700;">Procurar fazer a Votação por posição do Atleta</div><div class="copa-list">${rows||'<div class="empty">Nenhum atleta elegível.</div>'}</div><div class="copa-actions"><b data-copa-count="${type}">0 de 11 selecionados · 0/1 goleiro</b><button class="primary" data-copa-submit="${type}" disabled>Confirmar seleção</button></div>`:'<div class="notice">Votação indisponível no momento.</div>'}${isAdmin()?`<details><summary>Apuração — administrador</summary><ol>${Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,11).map(([id,n])=>`<li>${esc(playerName(id))}: ${n}</li>`).join('')||'<li>Sem votos.</li>'}</ol></details>`:''}</article>`;
  }).join('');
  return `<section class="panel"><div class="panelhead"><div><span class="eyebrow">VOTAÇÃO PÚBLICA</span><h2>🏅 Seleção da Copa</h2><p class="muted">Escolha 11 atletas em cada seleção. Os votos são independentes.</p></div>${isAdmin()?'<button class="danger" data-copa-reset>🗑️ Zerar Votação</button>':''}</div><div class="copa-grid">${panels}</div><p class="muted">O controle usa identificador persistente do navegador e validação no banco. Limpar os dados do navegador ou usar outro navegador/dispositivo pode gerar novo identificador.</p></section>`;
 }
