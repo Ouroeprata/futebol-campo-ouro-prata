@@ -1344,7 +1344,7 @@ function copaSelectionView(){
   const win=copaSelectionWindow(type),players=copaSelectionCandidates(type),ballots=(state.selectionBallots||[]).filter(x=>x.selection_type===type),already=ballots.some(x=>x.device_id===device),counts={};
   ballots.forEach(b=>(Array.isArray(b.player_ids)?b.player_ids:[]).forEach(id=>{const key=String(id);counts[key]=(counts[key]||0)+1;}));
   const rows=players.map(p=>`<label class="copa-player"><input type="checkbox" name="copa-${type}" value="${esc(p.id)}" data-copa-goalkeeper="${copaIsGoalkeeper(p)?'1':'0'}" ${!win.open||already?'disabled':''}><span><b>${esc(p.full_name||p.name||'—')}</b><small>${esc(p.nickname||'')} · ${esc(p.position||'Posição não informada')} · ${esc(cat(p.category))} · ${esc(teamName(p.team_id))}</small></span><em>${counts[p.id]||0} voto(s)</em></label>`).join('');
-  return `<article class="panel copa-card"><div class="panelhead"><div><h2>${label}</h2><p class="muted">${win.label}</p></div>${isAdmin()?`<button class="secondary" data-copa-config="${type}">⚙️ Período</button>`:''}</div><p class="muted">${players.length} atletas elegíveis · ${ballots.length} votos registrados</p>${already?'<div class="notice">Este dispositivo já votou nesta seleção.</div>':win.open?`<p>Marque exatamente 11 atletas, sendo <b>obrigatoriamente 1 goleiro</b>:</p><p class="notice">Procurar fazer a Votação (Escalação) por posição do Atleta</p><div class="copa-list">${rows||'<div class="empty">Nenhum atleta elegível.</div>'}</div><div class="copa-actions"><b data-copa-count="${type}">0 de 11 selecionados · 0/1 goleiro</b><button class="primary" data-copa-submit="${type}" disabled>Confirmar seleção</button></div>`:'<div class="notice">Votação indisponível no momento.</div>'}${isAdmin()?`<details><summary>Apuração — administrador</summary><ol>${Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,11).map(([id,n])=>`<li>${esc(playerName(id))}: ${n}</li>`).join('')||'<li>Sem votos.</li>'}</ol></details>`:''}</article>`;
+  return `<article class="panel copa-card"><div class="panelhead"><div><h2>${label}</h2><p class="muted">${win.label}</p></div>${isAdmin()?`<button class="secondary" data-copa-config="${type}">⚙️ Período</button>`:''}</div><p class="muted">${players.length} atletas elegíveis · ${ballots.length} votos registrados</p>${already?'<div class="notice">Este dispositivo já votou nesta seleção.</div>':win.open?`<p>Marque exatamente 11 atletas, sendo <b>obrigatoriamente 1 goleiro</b>:</p><p class="copa-position-reminder"><b>Procurar fazer a Votação (Escalação) por posição do Atleta</b></p><div class="copa-list">${rows||'<div class="empty">Nenhum atleta elegível.</div>'}</div><div class="copa-actions"><b data-copa-count="${type}">0 de 11 selecionados · 0/1 goleiro</b><button class="primary" data-copa-submit="${type}" disabled>Confirmar seleção</button></div>`:'<div class="notice">Votação indisponível no momento.</div>'}${isAdmin()?`<details><summary>Apuração — administrador</summary><ol>${Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,11).map(([id,n])=>`<li>${esc(playerName(id))}: ${n}</li>`).join('')||'<li>Sem votos.</li>'}</ol></details>`:''}</article>`;
  }).join('');
  return `<section class="panel"><div class="panelhead"><div><span class="eyebrow">VOTAÇÃO PÚBLICA</span><h2>🏅 Seleção da Copa</h2><p class="muted">Escolha 11 atletas em cada seleção. Os votos são independentes.</p></div>${isAdmin()?'<button class="danger" data-copa-reset>🗑️ Zerar Votação</button>':''}</div><div class="copa-grid">${panels}</div><p class="muted">O controle usa identificador persistente do navegador e validação no banco. Limpar os dados do navegador ou usar outro navegador/dispositivo pode gerar novo identificador.</p></section>`;
 }
@@ -4268,6 +4268,14 @@ load()
 
 
 /* OURO E PRATA V44 — estilos da votação por partida */
+function ensureCopaPositionReminderStyles(){
+ if(document.getElementById('copaPositionReminderStyles'))return;
+ const st=document.createElement('style');st.id='copaPositionReminderStyles';
+ st.textContent='.copa-position-reminder{background:#fee2e2;color:#991b1b;font-weight:700;padding:10px 12px;border-radius:8px;border:1px solid #fecaca;margin:10px 0;}';
+ document.head.appendChild(st);
+}
+ensureCopaPositionReminderStyles();
+
 function ensureMatchVotingStylesV43(){
  if(document.getElementById('matchVotingStylesV46'))return;
  const st=document.createElement('style');st.id='matchVotingStylesV46';st.textContent=`
