@@ -1,4 +1,4 @@
-/* OURO E PRATA V169 — LEMBRETES DA SELEÇÃO DA COPA EM VERMELHO CLARO E NEGRITO. Base: V168. */
+/* OURO E PRATA V170 — LEMBRETES DA SELEÇÃO DA COPA EM VERMELHO CLARO E NEGRITO. Base: V168. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1181,7 +1181,7 @@ function publicVotingCandidates(type){
   const admin=isAdmin();
   return state.players.filter(p=>{
     if(!tids.has(String(p.team_id)))return false;
-    if(admin)return true; // Administrador consulta todos os atletas das equipes finalistas.
+    // Na votação da final, atletas ausentes também ficam ocultos para todos os perfis.
     const status=String(lineupStatus[String(p.id)]||'').trim().toLowerCase();
     return ['titular','reserva'].includes(status);
   }).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
@@ -1224,7 +1224,7 @@ function matchVotingView(){
       // podem receber votos. Ausente, Suspenso e atletas sem situação definida são bloqueados.
       const roster=state.players.filter(p=>{
         if(String(p.team_id)!==String(team.id))return false;
-        if(admin)return true; // Administrador visualiza todos os atletas da equipe.
+        // A ausência impede a exibição do atleta na votação, inclusive para o administrador.
         const status=String(lineupStatus[String(p.id)]||'').trim().toLowerCase();
         return ['titular','reserva'].includes(status);
       }).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
