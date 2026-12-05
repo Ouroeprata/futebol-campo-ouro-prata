@@ -1,4 +1,4 @@
-/* OURO E PRATA V172 — LEMBRETES DA SELEÇÃO DA COPA EM VERMELHO CLARO E NEGRITO. Base: V168. */
+/* OURO E PRATA V173 — LEMBRETES DA SELEÇÃO DA COPA EM VERMELHO CLARO E NEGRITO. Base: V168. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -11,7 +11,7 @@ const app = document.querySelector('#app')
 
 const state = {
   tab: 'dashboard', competition: null, competitions: [], matches: [], teams: [], players: [], referees: [], groups: [],
-  selectedMatch: null, events: [], allEvents: [], lineups: [], votes: [], sponsors: [], financeEntries: [], media: [], session: null, profile: null, editingEventId: null,
+  selectedMatch: null, events: [], allEvents: [], lineups: [], votes: [], sponsors: [], financeEntries: [], financeCategories: [], media: [], session: null, profile: null, editingEventId: null,
   reportType: null, reportMatchId: null, siteAccessCount: 0, moderator: null, moderatorRequests: [], publicVotes: [], matchVotingConfigs: [], matchPublicVotes: [], selectionConfigs: [], selectionBallots: [],
   pendingLineup: {}, lineupDirty: false, matchStartLineupMatchId: null, matchStartLineup: {},
   authMode: 'login', loading: false, youtubeStream: null, youtubeRequests: [], timerStartedAt: null, timerHalf: null, timerInterval: null, eventClockSeconds: 0, eventHalf: '1T', eventType: 'gol', eventTimerStartedAt: null, eventTimerInterval: null, editingSubId: null
@@ -179,7 +179,10 @@ async function loadCompetitionData(){
     const fr=await supabase.from('competition_finance_entries').select('*').eq('competition_id',cid).order('entry_date',{ascending:false}).order('created_at',{ascending:false});
     if(!fr.error) state.financeEntries=fr.data||[];
     else console.warn('Não foi possível carregar o financeiro da competição:',fr.error.message);
-  }
+    const fc=await supabase.from('competition_finance_categories').select('*').eq('competition_id',cid).order('name',{ascending:true});
+    if(!fc.error) state.financeCategories=fc.data||[];
+    else { state.financeCategories=[]; console.warn('Não foi possível carregar as categorias financeiras:',fc.error.message); }
+  } else { state.financeCategories=[]; }
   const tids=state.teams.map(x=>x.id)
   const pr=tids.length?await supabase.from('players').select('*').in('team_id',tids):{data:[]}; state.players=pr.data||[]
   const mids=state.matches.map(x=>x.id)
@@ -970,7 +973,7 @@ function financeView(){
   const metric=(icon,label,value,tone,detail)=>`<div style="background:${tone.bg};border:1px solid ${tone.border};border-radius:16px;padding:18px 16px;min-width:0;box-shadow:0 2px 8px #102b1b0b"><div style="display:flex;align-items:center;gap:10px;color:${tone.color};font-weight:700"><span style="font-size:25px">${icon}</span><span>${label}</span></div><div style="font-size:clamp(20px,2.4vw,28px);font-weight:800;color:${tone.color};margin-top:12px;overflow-wrap:anywhere">${moneyBRL(value)}</div><div style="font-size:12px;color:#64748b;margin-top:5px">${detail}</div></div>`;
   const reportTable=(heading,list,empty,icon,tone)=>`<section class="finance-report-block" style="border:1px solid #e2e8e5;border-radius:12px;overflow:hidden;background:#fff;margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;background:${tone.bg};border-bottom:1px solid ${tone.border}"><div style="font-weight:800;color:${tone.color};font-size:15px">${icon} ${heading}</div><div style="font-weight:800;color:${tone.color};font-size:13px">${list.length} lançamento(s) · ${moneyBRL(sum(list))}</div></div><div><table class="finance-report-table" style="width:100%;table-layout:fixed;border-collapse:collapse"><colgroup><col style="width:12%"><col style="width:27%"><col style="width:20%"><col style="width:13%"><col style="width:28%"></colgroup><thead><tr><th>Data</th><th>Descrição</th><th>Pagador / Favorecido</th><th>Valor</th><th class="finance-actions-col" style="display:table-cell!important;visibility:visible!important;width:28%;min-width:150px;text-align:center">Ações</th></tr></thead><tbody>${list.length?list.map(x=>`<tr><td>${esc(x.entry_date||'—').split('-').reverse().join('/')}</td><td><span>${esc(x.description||'—')}${x.category?` — ${esc(x.category)}`:''}</span></td><td>${esc(x.related_party||'—')}</td><td><b>${moneyBRL(x.amount)}</b></td><td class="finance-actions-col" style="display:table-cell!important;visibility:visible!important;white-space:nowrap;text-align:center;min-width:150px"><button type="button" class="smallbtn" style="display:inline-flex!important;visibility:visible!important;opacity:1!important;padding:6px 9px;margin:2px;background:#e8f2ec;color:#145c38;border:1px solid #b8d5c3;border-radius:6px;font-weight:700" data-finance-edit="${x.id}">✏️ Alterar</button> <button type="button" class="smallbtn" style="display:inline-flex!important;visibility:visible!important;opacity:1!important;padding:6px 9px;margin:2px;background:#fff0ef;color:#a52d27;border:1px solid #edc4c0;border-radius:6px;font-weight:700" data-finance-delete="${x.id}">🗑️ Excluir</button></td></tr>`).join(''):`<tr><td colspan="5" style="padding:12px;text-align:center;color:#64748b">${empty}</td></tr>`}</tbody></table></div></section>`;
   return `<section style="max-width:1240px;margin:0 auto;padding:clamp(12px,2.5vw,28px);background:#fff;border:1px solid #e1eae4;border-radius:20px;box-shadow:0 8px 28px #123b2410">
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:22px"><div><div style="font-size:12px;letter-spacing:1.5px;font-weight:800;color:#138044;margin-bottom:7px">GESTÃO FINANCEIRA</div><h2 style="font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0;color:#103b27">💰 Financeiro da Copa</h2><p style="margin:9px 0 0;color:#64748b;max-width:680px">Acompanhe patrocínios, receitas, compromissos e despesas da competição selecionada.</p></div><button class="primary" data-finance-new style="padding:12px 18px;border-radius:12px;font-weight:800;white-space:nowrap">＋ Novo lançamento</button></div>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:22px"><div><div style="font-size:12px;letter-spacing:1.5px;font-weight:800;color:#138044;margin-bottom:7px">GESTÃO FINANCEIRA</div><h2 style="font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0;color:#103b27">💰 Financeiro da Copa</h2><p style="margin:9px 0 0;color:#64748b;max-width:680px">Acompanhe patrocínios, receitas, compromissos e despesas da competição selecionada.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="secondary" type="button" data-finance-categories style="padding:11px 14px;border-radius:12px;font-weight:800;white-space:nowrap">⚙️ Categorias</button><button class="primary" data-finance-new style="padding:12px 18px;border-radius:12px;font-weight:800;white-space:nowrap">＋ Novo lançamento</button></div></div>
   <div id="financePrintSummary">
   <div style="background:linear-gradient(110deg,#075b35,#087b45);color:white;border-radius:14px;padding:13px 17px;font-size:17px;font-weight:800;margin-bottom:14px">▤ Resumo financeiro</div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px">
@@ -1052,6 +1055,62 @@ function printFinanceReports(){
   w.focus();
 }
 
+
+const DEFAULT_FINANCE_CATEGORIES=['Patrocínio','Doação','Inscrição','Material esportivo','Arbitragem','Alimentação','Premiação','Estrutura','Transporte','Outros'];
+function financeCategoryNames(){
+  const custom=(state.financeCategories||[]).map(x=>String(x.name||'').trim()).filter(Boolean);
+  return [...new Set([...DEFAULT_FINANCE_CATEGORIES,...custom])].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+}
+function financeCategoriesModal(){
+  if(!isAdmin())return;
+  const rows=(state.financeCategories||[]).map(c=>`<tr><td style="padding:9px;border-bottom:1px solid #e5e7eb">${esc(c.name)}</td><td style="padding:9px;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap"><button class="smallbtn" data-fin-cat-edit="${c.id}">✏️ Alterar</button> <button class="smallbtn" data-fin-cat-delete="${c.id}" style="color:#a52d27">🗑️ Excluir</button></td></tr>`).join('');
+  document.querySelector('#financeCategoryModal')?.remove();
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="financeCategoryModal"><div class="modalbox"><button class="close" data-close>×</button><div class="eyebrow">FINANCEIRO DA COPA</div><h2>Categorias financeiras</h2><p class="muted">Inclua, altere ou exclua categorias utilizadas nos lançamentos desta Copa.</p><label>Nome da nova categoria<input id="finCategoryName" maxlength="80" placeholder="Digite o nome da categoria"></label><div class="modal-actions"><button class="primary" data-fin-cat-add>＋ Incluir categoria</button></div><div style="max-height:45vh;overflow:auto;margin-top:14px"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:8px">Categoria</th><th style="text-align:right;padding:8px">Ações</th></tr></thead><tbody>${rows||'<tr><td colspan="2" style="padding:12px;text-align:center">Nenhuma categoria personalizada.</td></tr>'}</tbody></table></div><div class="modal-actions"><button class="secondary" data-close>Fechar</button></div></div></div>`);
+}
+async function saveFinanceCategory(id=''){
+  if(!isAdmin())return;
+  const input=document.querySelector('#finCategoryName');
+  const name=String(input?.value||'').trim();
+  if(!name)return toast('Informe o nome da categoria.','error');
+  if(name.length>80)return toast('O nome pode ter no máximo 80 caracteres.','error');
+  const current=(state.financeCategories||[]).find(x=>String(x.id)===String(id));
+  if(financeCategoryNames().some(n=>n.toLocaleLowerCase('pt-BR')===name.toLocaleLowerCase('pt-BR')&&n.toLocaleLowerCase('pt-BR')!==String(current?.name||'').toLocaleLowerCase('pt-BR')))
+    return toast('Essa categoria já existe.','error');
+  const confirmed=await askConfirm(id?'Confirma alterar o nome desta categoria?':'Confirma incluir esta nova categoria?');
+  if(!confirmed)return;
+  const payload={competition_id:state.competition.id,name};
+  const res=id
+    ?await supabase.from('competition_finance_categories').update({name}).eq('id',id).eq('competition_id',state.competition.id)
+    :await supabase.from('competition_finance_categories').insert(payload);
+  if(res.error)return toast('Não foi possível salvar a categoria. Verifique se executou o SQL de criação da tabela: '+res.error.message,'error');
+  const fc=await supabase.from('competition_finance_categories').select('*').eq('competition_id',state.competition.id).order('name',{ascending:true});
+  if(fc.error)return toast(fc.error.message,'error');
+  state.financeCategories=fc.data||[];
+  financeCategoriesModal();toast(id?'Categoria alterada.':'Categoria incluída.');
+}
+async function editFinanceCategory(id){
+  if(!isAdmin())return;
+  const item=(state.financeCategories||[]).find(x=>String(x.id)===String(id));
+  if(!item)return;
+  const name=prompt('Informe o novo nome da categoria:',item.name);
+  if(name===null)return;
+  const input=document.querySelector('#finCategoryName');
+  if(input)input.value=String(name).trim();
+  await saveFinanceCategory(id);
+}
+async function deleteFinanceCategory(id){
+  if(!isAdmin())return;
+  const item=(state.financeCategories||[]).find(x=>String(x.id)===String(id));
+  if(!item)return;
+  const used=(state.financeEntries||[]).some(x=>String(x.category||'').toLocaleLowerCase('pt-BR')===String(item.name).toLocaleLowerCase('pt-BR'));
+  if(used)return toast('Esta categoria está vinculada a lançamentos financeiros. Altere esses lançamentos antes de excluí-la.','error');
+  if(!(await askConfirm(`Confirma excluir a categoria "${item.name}"?`)))return;
+  const {error}=await supabase.from('competition_finance_categories').delete().eq('id',id).eq('competition_id',state.competition.id);
+  if(error)return toast(error.message,'error');
+  state.financeCategories=(state.financeCategories||[]).filter(x=>String(x.id)!==String(id));
+  financeCategoriesModal();toast('Categoria excluída.');
+}
+
 function financeModal(id=''){
   if(!isAdmin())return;
   const item=id?(state.financeEntries||[]).find(x=>String(x.id)===String(id)):null;
@@ -1061,7 +1120,7 @@ function financeModal(id=''){
   document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="financeModal"><div class="modalbox"><button class="close" data-close>×</button><div class="eyebrow">FINANCEIRO DA COPA</div><h2>${item?'Alterar lançamento':'Novo lançamento'}</h2>
   <label>Tipo<select id="finType"><option value="income" ${type==='income'?'selected':''}>Valor recebido</option><option value="receivable" ${type==='receivable'?'selected':''}>Valor a receber</option><option value="expense" ${type==='expense'?'selected':''}>Despesa paga</option><option value="payable" ${type==='payable'?'selected':''}>Conta a pagar</option></select></label>
   <label>Situação<select id="finStatus"><option value="settled" ${!pending?'selected':''}>Recebido / Pago</option><option value="pending" ${pending?'selected':''}>Pendente</option></select></label>
-  <label>Categoria<select id="finCategory"><option ${item?.category==='Patrocínio'?'selected':''}>Patrocínio</option><option ${item?.category==='Doação'?'selected':''}>Doação</option><option ${item?.category==='Inscrição'?'selected':''}>Inscrição</option><option ${item?.category==='Material esportivo'?'selected':''}>Material esportivo</option><option ${item?.category==='Arbitragem'?'selected':''}>Arbitragem</option><option ${item?.category==='Alimentação'?'selected':''}>Alimentação</option><option ${item?.category==='Premiação'?'selected':''}>Premiação</option><option ${item?.category==='Estrutura'?'selected':''}>Estrutura</option><option ${item?.category==='Transporte'?'selected':''}>Transporte</option><option ${item?.category==='Outros'?'selected':''}>Outros</option></select></label>
+  <label>Categoria<select id="finCategory">${financeCategoryNames().map(name=>`<option value="${esc(name)}" ${item?.category===name?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
   <label>Descrição<input id="finDescription" maxlength="180" value="${esc(item?.description||'')}" placeholder="Ex.: Patrocínio, aluguel do campo, arbitragem"></label>
   <label>Pagador ou favorecido<input id="finParty" maxlength="160" value="${esc(item?.related_party||'')}" placeholder="Nome da empresa ou pessoa"></label>
   <label>Data do lançamento<input id="finDate" type="date" value="${esc(item?.entry_date||today)}"></label>
@@ -4211,6 +4270,10 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-db-export]')){await exportDatabaseSnapshot();return}
   if(t.matches('[data-db-tab]')){const tab=t.dataset.dbTab;let target=''+tab,rt=null;if(tab==='votacao_final'||tab==='votos_partidas'||tab==='votos_atletas'){target='relatorios';rt=tab}else if(tab==='sumula'){target='relatorios';rt='sumula'}else if(tab==='cartoes'){target='relatorios';rt='cartoes'}if(!(await navigateFromLive(target,rt)))return;return}
   if(t.matches('[data-finance-print]')){e.preventDefault();printFinanceReports();return}
+  if(t.matches('[data-finance-categories]')){financeCategoriesModal();return}
+  if(t.matches('[data-fin-cat-add]')){await saveFinanceCategory();return}
+  if(t.matches('[data-fin-cat-edit]')){await editFinanceCategory(t.dataset.finCatEdit);return}
+  if(t.matches('[data-fin-cat-delete]')){await deleteFinanceCategory(t.dataset.finCatDelete);return}
   if(t.matches('[data-finance-new]')){financeModal();return}
   if(t.matches('[data-finance-edit]')){financeModal(t.dataset.financeEdit);return}
   if(t.matches('[data-finance-save]')){await saveFinanceEntry(t.dataset.financeSave||'');return}
