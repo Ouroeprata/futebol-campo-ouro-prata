@@ -1,4 +1,4 @@
-/* OURO E PRATA V180 — RELATÓRIO CRONOLÓGICO PÚBLICO E LISTA GERAL DE ATLETAS COM BLOQUEIO EXCLUSIVO PELA FAIXA DE NASCIMENTO. Base: V179. */
+/* OURO E PRATA V181 — BLOQUEIO GLOBAL DE INSCRIÇÃO: CADA ATLETA PODE ESTAR INSCRITO EM APENAS UM JOGO POR VEZ. Base: V180. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
