@@ -1,4 +1,4 @@
-/* OURO E PRATA V201 — INSCRIÇÕES: REORGANIZADA A ORDEM DOS CAMPOS DO CADASTRO DE JOGOS. Base: V200. */
+/* OURO E PRATA V202 — INSCRIÇÕES: OPÇÃO SEGURA DE TROCAR A INSCRIÇÃO DE UM JOGO PARA OUTRO. Base: V201. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -638,7 +638,18 @@ async function submitGameRegistrationJoin(form){
  const f=new FormData(form),eventId=form.dataset.eventId,playerId=String(f.get('player_id')||''),regNo=String(f.get('registration_number')||'').trim();if(!playerId||!/^\d+$/.test(regNo)){toast('Selecione seu nome e informe seu número individual.','error');return}
  const event=gameRegistrationEvents.find(e=>String(e.id)===String(eventId));const now=Date.now();if(!event||!event.active){toast('Este jogo está inativo e não aceita inscrições.','error');return}if(now<new Date(event.opens_at).getTime()){toast('Inscrição ainda não liberada. Você pode deixar os dados preenchidos; o envio estará disponível a partir de '+fmtDate(event.opens_at)+'.','error');return}if(now>new Date(event.closes_at).getTime()){toast('O prazo de inscrição deste jogo já terminou.','error');return}
  const {data,error}=await supabase.rpc('register_game_athlete_public',{p_event_id:eventId,p_player_id:playerId,p_registration_number:Number(regNo)});
- if(error){toast('Não foi possível confirmar a inscrição: '+error.message,'error');return}if(data?.ok===false){toast(data.message||'Inscrição não autorizada.','error');return}toast(data?.message||'Inscrição realizada com sucesso.');gameRegistrationLoaded=false;await refreshGameRegistrationView();
+ if(error){toast('Não foi possível confirmar a inscrição: '+error.message,'error');return}
+ if(data?.requires_transfer){
+  const previousTitle=String(data.previous_event_title||'outro jogo');
+  const accepted=await askConfirm(`Este atleta já está inscrito em \"${previousTitle}\". Deseja CANCELAR a inscrição anterior e TRANSFERIR para \"${event.title}\"? A troca só será concluída se o novo jogo aceitar a inscrição.`);
+  if(!accepted)return;
+  const moved=await supabase.rpc('transfer_game_athlete_public',{p_event_id:eventId,p_player_id:playerId,p_registration_number:Number(regNo)});
+  if(moved.error){toast('Não foi possível trocar de jogo: '+moved.error.message,'error');return}
+  if(moved.data?.ok===false){toast(moved.data.message||'A troca não foi autorizada.','error');return}
+  toast(moved.data?.message||'Inscrição transferida com sucesso.');
+ }else if(data?.ok===false){toast(data.message||'Inscrição não autorizada.','error');return}
+ else toast(data?.message||'Inscrição realizada com sucesso.');
+ gameRegistrationLoaded=false;await refreshGameRegistrationView();
 }
 function gameEventLocalDateTime(value){if(!value)return '';const d=new Date(value);if(Number.isNaN(d.getTime()))return '';const pad=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`}
 function defaultBirthYears(category){return []}
