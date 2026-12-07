@@ -1,4 +1,4 @@
-/* OURO E PRATA V187 — IMPRESSÃO E FILTROS DA RELAÇÃO DE INSCRITOS. Base: V185. */
+/* OURO E PRATA V188 — IMPRESSÃO COMPACTA EM PÁGINA ÚNICA E SEM NASCIMENTO. Base: V187. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -527,12 +527,14 @@ function applyGameRegistrationReportFilters(){
 }
 function printGameRegistrationReport(){
  applyGameRegistrationReportFilters();const table=document.getElementById('gameRegPublicReportTable'),area=document.getElementById('gameRegPrintArea');if(!table||!area)return;
- const clone=table.cloneNode(true);clone.removeAttribute('id');clone.querySelectorAll('[data-game-reg-row]').forEach(row=>{if(row.hidden)row.remove();row.removeAttribute('hidden');row.removeAttribute('data-game-reg-row');row.removeAttribute('data-event');row.removeAttribute('data-category');row.removeAttribute('data-team');row.removeAttribute('data-date');});[...clone.querySelectorAll('tr')].forEach(tr=>{[...tr.children].forEach(cell=>{if(/ações/i.test(cell.textContent.trim())||cell.querySelector('button'))cell.remove()})});
+ const clone=table.cloneNode(true);clone.removeAttribute('id');clone.querySelectorAll('[data-game-reg-row]').forEach(row=>{if(row.hidden)row.remove();row.removeAttribute('hidden');row.removeAttribute('data-game-reg-row');row.removeAttribute('data-event');row.removeAttribute('data-category');row.removeAttribute('data-team');row.removeAttribute('data-date');});
+ // Remove Nascimento (7ª coluna) e Ações, preservando a tabela de consulta na tela.
+ [...clone.querySelectorAll('tr')].forEach(tr=>{if(tr.children[6])tr.children[6].remove();[...tr.children].forEach(cell=>{if(/ações/i.test(cell.textContent.trim())||cell.querySelector('button'))cell.remove()})});
  const title='Relação de inscritos';const event=document.getElementById('gameRegFilterEvent'),category=document.getElementById('gameRegFilterCategory'),from=document.getElementById('gameRegFilterFrom')?.value,to=document.getElementById('gameRegFilterTo')?.value;
  const filters=[event?.selectedOptions[0]?.text||'Todos os jogos',category?.selectedOptions[0]?.text||'Todas as categorias',from?`De: ${from}`:'',to?`Até: ${to}`:''].filter(Boolean).join(' | ');
- area.innerHTML=`<div class="game-reg-print-header"><h1>OURO & PRATA — ${title}</h1><p>${esc(filters)}</p><p>Emitido em ${new Date().toLocaleString('pt-BR')}</p></div>${clone.outerHTML}`;
- let style=document.getElementById('gameRegPrintStyle');if(!style){style=document.createElement('style');style.id='gameRegPrintStyle';document.head.appendChild(style)}style.textContent='@media print{body *{visibility:hidden!important}#gameRegPrintArea,#gameRegPrintArea *{visibility:visible!important}#gameRegPrintArea{display:block!important;position:absolute;left:0;top:0;width:100%;padding:12px;background:#fff;color:#000}#gameRegPrintArea table{width:100%;border-collapse:collapse;font-size:10pt}#gameRegPrintArea th,#gameRegPrintArea td{border:1px solid #555;padding:6px;text-align:left}#gameRegPrintArea th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.game-reg-print-header{text-align:center;margin-bottom:16px}.game-reg-print-header h1{font-size:16pt} @page{size:A4 landscape;margin:12mm}}';
- window.print();
+ const header=`<header><h1>OURO & PRATA — ${title}</h1><p>${esc(filters)}</p><p>Emitido em ${new Date().toLocaleString('pt-BR')}</p></header>`;
+ const printWindow=window.open('','_blank');if(!printWindow){toast('Permita janelas pop-up para imprimir a relação.','error');return;}
+ printWindow.document.open();printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OURO & PRATA — Relação de inscritos</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:8mm}header{text-align:center;margin:0 0 10px}header h1{font-size:15pt;margin:0 0 5px}header p{font-size:9pt;margin:3px}table{width:100%;border-collapse:collapse;table-layout:auto;font-size:8.5pt}th,td{border:1px solid #555;padding:4px 5px;text-align:left;vertical-align:middle}th{background:#eee;font-weight:700}tr{break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}@page{size:A4 landscape;margin:8mm}@media print{body{padding:0}}</style></head><body>${header}${clone.outerHTML}</body></html>`);printWindow.document.close();printWindow.onload=()=>{printWindow.focus();printWindow.print();};
 }
 async function submitGameRegistrationCreate(form){
  const f=new FormData(form),category=String(f.get('category')),years=parseBirthYearRange(f.get('allowed_birth_years'));
