@@ -526,34 +526,39 @@ function applyGameRegistrationReportFilters(){
  const count=document.getElementById('gameRegFilterCount');if(count)count.textContent=`${visible} inscrição(ões) conforme os filtros.`;
 }
 function printGameRegistrationReport(){
- applyGameRegistrationReportFilters();const table=document.getElementById('gameRegPublicReportTable'),area=document.getElementById('gameRegPrintArea');if(!table||!area)return;
- const clone=table.cloneNode(true);clone.removeAttribute('id');clone.querySelectorAll('[data-game-reg-row]').forEach(row=>{if(row.hidden)row.remove();row.removeAttribute('hidden');row.removeAttribute('data-game-reg-row');row.removeAttribute('data-event');row.removeAttribute('data-category');row.removeAttribute('data-team');row.removeAttribute('data-date');});
- // Impressão: Nº, dados do atleta e confronto dividido em Time A | x | Time B.
- [...clone.querySelectorAll('tr')].forEach((tr,rowIndex)=>{
-  const isHeader=tr.parentElement?.tagName==='THEAD';
-  if(isHeader){if(tr.children[0])tr.children[0].textContent='Nº';const nickname=document.createElement('th');nickname.textContent='Apelido';if(tr.children[5])tr.insertBefore(nickname,tr.children[5]);else tr.appendChild(nickname);}
-  else {if(tr.children[0])tr.children[0].textContent=String(rowIndex);const nickname=document.createElement('td');nickname.textContent=tr.getAttribute('data-nickname')||'';if(tr.children[5])tr.insertBefore(nickname,tr.children[5]);else tr.appendChild(nickname);}
-  tr.removeAttribute('data-nickname');
-  // Retira Nascimento; a coluna seguinte contém o confronto original.
-  if(tr.children[7])tr.children[7].remove();
-  const matchupCell=tr.children[7];
-  if(matchupCell){
-   const matchup=(matchupCell.textContent||'').trim();
-   let home='',away='';
-   if(matchup&&!/rachão|rachao/i.test(matchup)){
-    const parts=matchup.split(/\s+(?:x|×|vs\.?|versus)\s+/i);
-    if(parts.length>=2){home=parts.shift().trim();away=parts.join(' x ').trim();}else{home=matchup;}
-   }
-   const cells=[home,'x',away].map((value,index)=>{const cell=document.createElement(isHeader?'th':'td');cell.textContent=isHeader?['Time A','x','Time B'][index]:value;return cell;});
-   matchupCell.replaceWith(...cells);
+ applyGameRegistrationReportFilters();
+ const sourceTable=document.getElementById('gameRegPublicReportTable');
+ if(!sourceTable)return;
+ const sourceRows=[...sourceTable.querySelectorAll('tbody tr[data-game-reg-row]')].filter(row=>!row.hidden);
+ const printTable=document.createElement('table');
+ const thead=document.createElement('thead'),headRow=document.createElement('tr');
+ ['Nº','Data','Horário','Categoria','Nome','Apelido','Posição','Time A','x','Time B'].forEach(label=>{const th=document.createElement('th');th.textContent=label;headRow.appendChild(th)});
+ thead.appendChild(headRow);printTable.appendChild(thead);
+ const tbody=document.createElement('tbody');
+ sourceRows.forEach((row,index)=>{
+  const cells=[...row.children];
+  const matchup=String(cells[7]?.textContent||'').trim();
+  let home='',away='';
+  if(matchup&&!/rachão|rachao/i.test(matchup)){
+   const parts=matchup.split(/\s+(?:x|×|vs\.?|versus)\s+/i);
+   if(parts.length>=2){home=parts.shift().trim();away=parts.join(' x ').trim();}
+   else {home=matchup;}
   }
-  [...tr.children].forEach(cell=>{if(/ações/i.test(cell.textContent.trim())||cell.querySelector('button'))cell.remove()});
+  const values=[String(index+1),cells[1]?.textContent?.trim()||'',cells[2]?.textContent?.trim()||'',cells[3]?.textContent?.trim()||'',cells[4]?.textContent?.trim()||'',row.dataset.nickname||'',cells[5]?.textContent?.trim()||'',home,'x',away];
+  const tr=document.createElement('tr');
+  values.forEach(value=>{const td=document.createElement('td');td.textContent=value;tr.appendChild(td)});
+  tbody.appendChild(tr);
  });
- const title='Relação de inscritos';const event=document.getElementById('gameRegFilterEvent'),category=document.getElementById('gameRegFilterCategory'),from=document.getElementById('gameRegFilterFrom')?.value,to=document.getElementById('gameRegFilterTo')?.value;
+ printTable.appendChild(tbody);
+ const event=document.getElementById('gameRegFilterEvent'),category=document.getElementById('gameRegFilterCategory'),from=document.getElementById('gameRegFilterFrom')?.value,to=document.getElementById('gameRegFilterTo')?.value;
  const filters=[event?.selectedOptions[0]?.text||'Todos os jogos',category?.selectedOptions[0]?.text||'Todas as categorias',from?`De: ${from}`:'',to?`Até: ${to}`:''].filter(Boolean).join(' | ');
- const header=`<header><h1>OURO & PRATA — ${title}</h1><p>${esc(filters)}</p><p>Emitido em ${new Date().toLocaleString('pt-BR')}</p></header>`;
- const printWindow=window.open('','_blank');if(!printWindow){toast('Permita janelas pop-up para imprimir a relação.','error');return;}
- printWindow.document.open();printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OURO & PRATA — Relação de inscritos</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:8mm}header{text-align:center;margin:0 0 10px}header h1{font-size:15pt;margin:0 0 5px}header p{font-size:9pt;margin:3px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt}th,td{border:1px solid #555;padding:4px 5px;text-align:left;vertical-align:middle;overflow-wrap:anywhere}th{background:#eee;font-weight:700}th:nth-child(1),td:nth-child(1){width:5%}th:nth-child(2),td:nth-child(2){width:9%}th:nth-child(3),td:nth-child(3){width:9%}th:nth-child(4),td:nth-child(4){width:9%}th:nth-child(5),td:nth-child(5){width:18%}th:nth-child(6),td:nth-child(6){width:12%}th:nth-child(7),td:nth-child(7){width:12%}th:nth-child(8),td:nth-child(8){width:11%;text-align:center}th:nth-child(9),td:nth-child(9){width:15%}tr{break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}@page{size:A4 landscape;margin:8mm}@media print{body{padding:0}}</style></head><body>${header}${clone.outerHTML}</body></html>`);printWindow.document.close();printWindow.onload=()=>{printWindow.focus();printWindow.print();};
+ const header=`<header><h1>OURO & PRATA — Relação de inscritos</h1><p>${esc(filters)}</p><p>Emitido em ${new Date().toLocaleString('pt-BR')}</p></header>`;
+ const printWindow=window.open('','_blank');
+ if(!printWindow){toast('Permita janelas pop-up para imprimir a relação.','error');return;}
+ printWindow.document.open();
+ printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OURO & PRATA — Relação de inscritos</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:8mm}header{text-align:center;margin:0 0 10px}header h1{font-size:15pt;margin:0 0 5px}header p{font-size:9pt;margin:3px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt}th,td{border:1px solid #555;padding:4px 5px;text-align:left;vertical-align:middle;overflow-wrap:anywhere}th{background:#eee;font-weight:700}th:nth-child(1),td:nth-child(1){width:4%}th:nth-child(2),td:nth-child(2){width:8%}th:nth-child(3),td:nth-child(3){width:9%}th:nth-child(4),td:nth-child(4){width:8%}th:nth-child(5),td:nth-child(5){width:15%}th:nth-child(6),td:nth-child(6){width:10%}th:nth-child(7),td:nth-child(7){width:10%}th:nth-child(8),td:nth-child(8){width:13%;text-align:center}th:nth-child(9),td:nth-child(9){width:3%;text-align:center}th:nth-child(10),td:nth-child(10){width:13%;text-align:center}tr{break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}@page{size:A4 landscape;margin:8mm}@media print{body{padding:0}}</style></head><body>${header}${printTable.outerHTML}</body></html>`);
+ printWindow.document.close();
+ printWindow.onload=()=>{printWindow.focus();printWindow.print();};
 }
 async function submitGameRegistrationCreate(form){
  const f=new FormData(form),category=String(f.get('category')),years=parseBirthYearRange(f.get('allowed_birth_years'));
