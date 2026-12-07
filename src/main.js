@@ -494,32 +494,43 @@ function fmtRegistrationTimestamp(value){if(!value)return '—';const d=new Date
 async function refreshGameRegistrationView(){
  if(gameRegistrationLoading)return;
  gameRegistrationLoading=true;
+ // Usa imediatamente os atletas já carregados para o campeonato atual.
+ // Assim, a lista não depende de uma segunda consulta global para começar a aparecer.
+ const cachedPlayers=Array.isArray(state.players)?state.players.slice():[];
+ if(cachedPlayers.length){
+  const byId=new Map(gameRegistrationPlayers.map(p=>[String(p.id),p]));
+  cachedPlayers.forEach(p=>byId.set(String(p.id),p));
+  gameRegistrationPlayers=[...byId.values()];
+  gameRegistrationLoaded=true;
+ }
  try{
+  const teamIds=(Array.isArray(state.teams)?state.teams:[]).map(t=>t.id).filter(Boolean);
   const playerSource=isAdmin()?'players':'players_public';
-  const [evRes,regRes,playerRes]=await Promise.all([
-   supabase.from('game_registration_events').select('*').order('game_date',{ascending:false}),
-   supabase.from('game_athlete_registrations').select('*').order('registered_at',{ascending:true}).order('id',{ascending:true}),
-   // Não filtrar por active no servidor: registros antigos podem ter active nulo,
-   // e a lista pública deve continuar exibindo todos os atletas cadastrados.
-   supabase.from(playerSource).select('*')
-  ]);
+  const eventPromise=supabase.from('game_registration_events').select('*').order('game_date',{ascending:false});
+  const registrationPromise=supabase.from('game_athlete_registrations').select('*').order('registered_at',{ascending:true}).order('id',{ascending:true});
+  let playerQuery=supabase.from(playerSource).select('*');
+  if(teamIds.length)playerQuery=playerQuery.in('team_id',teamIds);
+  const [evRes,regRes,playerRes]=await Promise.all([eventPromise,registrationPromise,playerQuery]);
   if(evRes.error)throw evRes.error;
   if(regRes.error)throw regRes.error;
   gameRegistrationEvents=evRes.data||[];
   gameAthleteRegistrations=regRes.data||[];
-  if(!playerRes.error&&Array.isArray(playerRes.data)){
-   gameRegistrationPlayers=playerRes.data;
-  }else{
-   console.warn('Falha ao consultar a lista de atletas das inscrições; usando os atletas já carregados:',playerRes.error);
-   gameRegistrationPlayers=Array.isArray(state.players)?state.players.slice():[];
+  if(!playerRes.error&&Array.isArray(playerRes.data)&&playerRes.data.length){
+   // Mescla o resultado remoto com o cache: resposta vazia/intermitente nunca apaga nomes já disponíveis.
+   const byId=new Map();
+   [...gameRegistrationPlayers,...cachedPlayers,...playerRes.data].forEach(p=>{if(p?.id)byId.set(String(p.id),p)});
+   gameRegistrationPlayers=[...byId.values()];
+  }else if(!gameRegistrationPlayers.length){
+   gameRegistrationPlayers=cachedPlayers;
+   if(playerRes.error)console.warn('Falha ao consultar atletas; usando lista já carregada:',playerRes.error);
   }
+  gameRegistrationPlayers.sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));
   gameRegistrationLoaded=true;
  }catch(e){
-  console.error(e);
-  // Não apagar uma lista válida já carregada por causa de falha temporária.
-  if(!gameRegistrationPlayers.length&&Array.isArray(state.players))gameRegistrationPlayers=state.players.slice();
-  toast('Não foi possível atualizar jogos/inscrições: '+(e.message||e),'error');
+  console.error('Falha ao atualizar inscrições de jogos:',e);
+  if(!gameRegistrationPlayers.length)gameRegistrationPlayers=cachedPlayers;
   gameRegistrationLoaded=gameRegistrationEvents.length>0||gameRegistrationPlayers.length>0;
+  if(!gameRegistrationLoaded)toast('Não foi possível carregar jogos e atletas. Tente atualizar a página. '+(e.message||e),'error');
  }finally{gameRegistrationLoading=false;render()}
 }
 let gameRegistrationTicker=null;
@@ -527,7 +538,11 @@ function formatRegistrationCountdown(ms){if(ms<=0)return '00:00:00';const total=
 function updateGameRegistrationCountdowns(){document.querySelectorAll('[data-registration-countdown]').forEach(el=>{const opens=Number(el.dataset.opensAt),closes=Number(el.dataset.closesAt),active=el.dataset.eventActive==='true',now=Date.now();if(!active){el.textContent='Inscrições indisponíveis';el.dataset.phase='closed';return}if(now<opens){el.textContent='Abre em: '+formatRegistrationCountdown(opens-now);el.dataset.phase='waiting';return}if(now<=closes){el.textContent='Encerra em: '+formatRegistrationCountdown(closes-now);el.dataset.phase='open';return}el.textContent='Inscrições encerradas';el.dataset.phase='closed';});}
 function startGameRegistrationTicker(){updateGameRegistrationCountdowns();if(gameRegistrationTicker)clearInterval(gameRegistrationTicker);gameRegistrationTicker=setInterval(updateGameRegistrationCountdowns,1000)}
 function gameRegistrationsView(){
- if(!gameRegistrationLoaded){if(!gameRegistrationLoading)Promise.resolve().then(refreshGameRegistrationView);return '<section class="panel"><h2>📝 Inscrições de Jogos</h2><p>Carregando jogos e inscrições...</p></section>'}
+ if(!gameRegistrationLoaded){
+  if(Array.isArray(state.players)&&state.players.length){gameRegistrationPlayers=state.players.slice();gameRegistrationLoaded=true;}
+  if(!gameRegistrationLoading)Promise.resolve().then(refreshGameRegistrationView);
+  if(!gameRegistrationLoaded)return '<section class="panel"><h2>📝 Inscrições de Jogos</h2><p>Carregando jogos e inscrições...</p></section>';
+ }
  const admin=isAdmin(),events=gameRegistrationEvents,regs=gameAthleteRegistrations;
  const active=events.filter(e=>e.active && new Date()<=new Date(e.closes_at));
  const categoryLabel={prata:'Prata',ouro:'Ouro',diamante:'Diamante'};
