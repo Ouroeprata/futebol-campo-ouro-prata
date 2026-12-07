@@ -542,7 +542,8 @@ function printGameRegistrationReport(){
   if(matchup&&!/rachão|rachao/i.test(matchup)){
    const parts=matchup.split(/\s+(?:x|×|vs\.?|versus)\s+/i);
    if(parts.length>=2){home=parts.shift().trim();away=parts.join(' x ').trim();}
-   else {home=matchup;}
+   // Se o título for apenas um identificador (ex.: "Jogo 01") ou qualquer nome sem confronto,
+   // não preencher Time A nem Time B: manter as duas células vazias.
   }
   const values=[String(index+1),cells[1]?.textContent?.trim()||'',cells[2]?.textContent?.trim()||'',cells[3]?.textContent?.trim()||'',cells[4]?.textContent?.trim()||'',row.dataset.nickname||'',cells[5]?.textContent?.trim()||'',home,'x',away];
   const tr=document.createElement('tr');
