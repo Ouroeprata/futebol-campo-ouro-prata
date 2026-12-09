@@ -1,4 +1,4 @@
-/* OURO E PRATA V202 — INSCRIÇÕES: OPÇÃO SEGURA DE TROCAR A INSCRIÇÃO DE UM JOGO PARA OUTRO. Base: V201. */
+/* OURO E PRATA V203 — RELATÓRIO DE VOTAÇÃO POR PARTIDA COM ORDENAÇÃO EM TODAS AS COLUNAS. Base: V202. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1659,8 +1659,10 @@ function votesByMatchReport(){
   for(const r of grouped.values()){const key=[r.matchId,String(r.teamId)].join('|');leaders.set(key,Math.max(leaders.get(key)||0,r.total));}
   const rows=[...grouped.values()].map(r=>({...r,computed:r.total>0&&r.total===leaders.get([r.matchId,String(r.teamId)].join('|'))?1:0})).sort((a,b)=>new Date(b.match?.scheduled_at||0)-new Date(a.match?.scheduled_at||0)||teamName(a.teamId).localeCompare(teamName(b.teamId),'pt-BR')||b.total-a.total||playerName(a.playerId).localeCompare(playerName(b.playerId),'pt-BR'));
   const total=votes.length,computedTotal=rows.reduce((sum,r)=>sum+r.computed,0),votedPlayers=new Set(votes.map(v=>String(v.player_id))).size,matchesWithVotes=new Set(votes.map(v=>String(v.match_id))).size;
-  const body=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(teamName(r.match?.home_team_id))} × ${esc(teamName(r.match?.away_team_id))}</td><td>${fmtDate(r.match?.scheduled_at)}</td><td>${flag(teamName(r.teamId))} ${esc(teamName(r.teamId))}</td><td>${esc(state.players.find(p=>String(p.id)===String(r.playerId))?.nickname?`${state.players.find(p=>String(p.id)===String(r.playerId)).nickname} — `:'')}${esc(playerName(r.playerId))}</td><td><b>${r.total}</b></td><td><b>${r.computed}</b></td></tr>`).join('');
-  return `<div class="report-voting-summary"><span>Votos individuais registrados: <b>${total}</b></span><span>Votos computados (1 por equipe/partida): <b>${computedTotal}</b></span><span>Atletas votados: <b>${votedPlayers}</b></span><span>Partidas com votos: <b>${matchesWithVotes}</b></span></div><p class="muted">A apuração é separada por partida e equipe. O atleta com mais votos naquela equipe recebe 1 voto computado, mesmo que tenha recebido 5, 6 ou 7 votos do público. Em caso de empate na liderança, cada atleta empatado recebe 1.</p><div class="tablewrap"><table class="report-compact-table report-voting-table"><thead><tr><th>#</th><th>Partida</th><th>Data</th><th>Equipe</th><th>Atleta (apelido)</th><th>Votos do público</th><th>Votos computados</th></tr></thead><tbody>${body||'<tr><td colspan="7" class="muted">Ainda não há votos por partida registrados. Confira se o SQL V43/V46 foi executado no Supabase.</td></tr>'}</tbody></table></div>`;
+  const body=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(teamName(r.match?.home_team_id))} × ${esc(teamName(r.match?.away_team_id))}</td><td data-sort="${r.match?.scheduled_at||''}">${fmtDate(r.match?.scheduled_at)}</td><td>${flag(teamName(r.teamId))} ${esc(teamName(r.teamId))}</td><td>${esc(state.players.find(p=>String(p.id)===String(r.playerId))?.nickname?`${state.players.find(p=>String(p.id)===String(r.playerId)).nickname} — `:'')}${esc(playerName(r.playerId))}</td><td><b>${r.total}</b></td><td><b>${r.computed}</b></td></tr>`).join('');
+  const sortableHeaders=['Partida','Data','Equipe','Atleta (apelido)','Votos do público','Votos computados'];
+  const headers=sortableHeaders.map((label,i)=>`<th><button type="button" class="vote-sort-trigger" data-vote-sort="${i+1}">${label} ↕</button></th>`).join('');
+  return `<div class="report-voting-summary"><span>Votos individuais registrados: <b>${total}</b></span><span>Votos computados (1 por equipe/partida): <b>${computedTotal}</b></span><span>Atletas votados: <b>${votedPlayers}</b></span><span>Partidas com votos: <b>${matchesWithVotes}</b></span></div><p class="muted">A apuração é separada por partida e equipe. O atleta com mais votos naquela equipe recebe 1 voto computado, mesmo que tenha recebido 5, 6 ou 7 votos do público. Em caso de empate na liderança, cada atleta empatado recebe 1. Clique no título de qualquer coluna para ordenar.</p><div class="tablewrap"><table class="report-compact-table report-voting-table"><thead><tr><th>#</th>${headers}</tr></thead><tbody>${body||'<tr><td colspan="7" class="muted">Ainda não há votos por partida registrados. Confira se o SQL V43/V46 foi executado no Supabase.</td></tr>'}</tbody></table></div>`;
 }
 
 function bindVoteBankColumnSorting(){
@@ -1684,8 +1686,8 @@ function bindVoteBankColumnSorting(){
       button.textContent=button.textContent.replace(/[↕↑↓]/g,'')+(direction==='asc'?' ↑':' ↓');
       const rows=[...tbody.querySelectorAll('tr')].filter(row=>row.children.length>1);
       rows.sort((a,b)=>{
-        const av=normalize(a.children[column]?.textContent);
-        const bv=normalize(b.children[column]?.textContent);
+        const av=normalize(a.children[column]?.dataset.sort||a.children[column]?.textContent);
+        const bv=normalize(b.children[column]?.dataset.sort||b.children[column]?.textContent);
         const an=Number(av.replace(/[^0-9,.-]/g,'').replace(',','.'));
         const bn=Number(bv.replace(/[^0-9,.-]/g,'').replace(',','.'));
         const numeric=av!==''&&bv!==''&&Number.isFinite(an)&&Number.isFinite(bn)&&/^[-+]?\d+(?:[.,]\d+)?$/.test(av.replace(/\s/g,''))&&/^[-+]?\d+(?:[.,]\d+)?$/.test(bv.replace(/\s/g,''));
