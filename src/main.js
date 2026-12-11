@@ -1,4 +1,4 @@
-/* OURO E PRATA V208 — RESUMO FINANCEIRO NA IMPRESSÃO EM 3 COLUNAS E ORDEM SOLICITADA. Base: V207. */
+/* OURO E PRATA V210 — IMPRESSÃO FINANCEIRA COM COLUNA PAGADOR/FAVORECIDO AMPLIADA. Base: V209. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1200,6 +1200,12 @@ function printFinanceReports(){
   printRoot.querySelectorAll('.finance-report-table colgroup').forEach(group=>{
     const cols=[...group.querySelectorAll('col')];
     if(cols.length>4)cols.slice(4).forEach(col=>col.remove());
+    // Redistribui toda a largura útil após retirar a coluna Ações:
+    // Data 11%, Descrição 24%, Pagador/Favorecido 41%, Valor 24%.
+    const widths=['11%','24%','41%','24%'];
+    [...group.querySelectorAll('col')].forEach((col,index)=>{
+      if(widths[index])col.style.width=widths[index];
+    });
   });
   printRoot.querySelectorAll('.finance-report-table td[colspan]').forEach(cell=>{
     if(Number(cell.getAttribute('colspan'))>4)cell.setAttribute('colspan','4');
