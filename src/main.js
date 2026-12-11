@@ -1,4 +1,4 @@
-/* OURO E PRATA V207 — IMPRESSÃO DO FINANCEIRO COM VALORES ALINHADOS À DIREITA E SEM COLUNA DE AÇÕES. Base: V205. */
+/* OURO E PRATA V208 — RESUMO FINANCEIRO NA IMPRESSÃO EM 3 COLUNAS E ORDEM SOLICITADA. Base: V207. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1118,15 +1118,13 @@ function financeView(){
   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:22px"><div><div style="font-size:12px;letter-spacing:1.5px;font-weight:800;color:#138044;margin-bottom:7px">GESTÃO FINANCEIRA</div><h2 style="font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0;color:#103b27">💰 Financeiro da Copa</h2><p style="margin:9px 0 0;color:#64748b;max-width:680px">Acompanhe patrocínios, receitas, compromissos e despesas da competição selecionada.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" type="button" data-finance-categories style="padding:12px 18px;border-radius:12px;font-weight:800;white-space:nowrap">⚙️ Categorias</button><button class="primary" data-finance-new style="padding:12px 18px;border-radius:12px;font-weight:800;white-space:nowrap">＋ Novo lançamento</button><button class="primary" type="button" data-finance-print style="padding:12px 18px;border-radius:12px;font-weight:800;white-space:nowrap">▤ Imprimir relatórios</button></div></div>
   <div id="financePrintSummary">
   <div style="background:linear-gradient(110deg,#075b35,#087b45);color:white;border-radius:14px;padding:13px 17px;font-size:17px;font-weight:800;margin-bottom:14px">▤ Resumo financeiro</div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px">
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:0">
   ${metric('↙','Recebidos',receivedTotal,{bg:'#eaf7ed',border:'#a9d8b2',color:'#176b35'},`${received.length} lançamento(s) confirmados`)}
   ${metric('◷','A receber',receivableTotal,{bg:'#edf6ff',border:'#b6d5f2',color:'#15518a'},`${receivable.length} valor(es) pendente(s)`)}
-  ${metric('↗','A pagar',payableTotal,{bg:'#fff0ef',border:'#f0c0bd',color:'#a52d27'},`${payable.length} conta(s) pendente(s)`)}
-  ${metric('⚖','Saldo atual',balance,{bg:'#eaf7ed',border:'#a9d8b2',color:'#176b35'},'Recebidos menos despesas pagas')}
-  </div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:12px">
   ${metric('✓','Despesas pagas',paidTotal,{bg:'#f3f5f4',border:'#d8e0dc',color:'#475569'},`${paid.length} pagamento(s) realizado(s)`)}
+  ${metric('↗','A pagar',payableTotal,{bg:'#fff0ef',border:'#f0c0bd',color:'#a52d27'},`${payable.length} conta(s) pendente(s)`)}
   ${metric('▣','Saldo projetado',projected,{bg:'#eef7f2',border:'#b9d9c6',color:'#145c38'},'Inclui valores a receber e contas a pagar')}
+  ${metric('⚖','Saldo atual',balance,{bg:'#eaf7ed',border:'#a9d8b2',color:'#176b35'},'Recebidos menos despesas pagas')}
   </div>
   </div>
   <div style="display:flex;justify-content:flex-start;align-items:center;gap:12px;flex-wrap:wrap;margin:28px 0 8px;padding:13px 16px;background:#f0f4f3;border-radius:12px"><div style="font-size:19px;font-weight:800;color:#183b2b">▥ Relatórios financeiros</div></div>
@@ -1156,8 +1154,7 @@ function printFinanceReports(){
     .subtitle{font-size:11pt;color:#52645a;margin:0 0 14px}
     #financePrintSummary{display:block;width:100%;margin:0 0 16px}
     #financePrintSummary>div:first-child{padding:9px 12px!important;font-size:15pt!important;margin-bottom:10px!important}
-    #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:10px!important}
-    #financePrintSummary>div:nth-child(3){display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;margin-top:10px!important}
+    #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:10px!important;margin-top:0!important}
     #financePrintSummary>div>div{padding:11px 12px!important;border-radius:9px!important;box-shadow:none!important}
     #financePrintSummary>div>div div:first-child{font-size:10pt!important}
     #financePrintSummary>div>div div:nth-child(2){font-size:17pt!important;margin-top:7px!important}
@@ -1186,8 +1183,7 @@ function printFinanceReports(){
       .print-page{width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important}
       #finance-print-action{display:none!important}
       #financePrintSummary{width:100%!important;display:block!important}
-      #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important}
-      #financePrintSummary>div:nth-child(3){display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important}
+      #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important}
       .finance-report-block{width:100%!important;break-inside:auto!important;page-break-inside:auto!important}
       .finance-report-table{width:100%!important;table-layout:fixed!important}
       .finance-report-table tr{break-inside:avoid!important;page-break-inside:avoid!important}
