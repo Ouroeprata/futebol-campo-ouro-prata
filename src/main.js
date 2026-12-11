@@ -1,4 +1,4 @@
-/* OURO E PRATA V205 — IMPRESSÃO DO FINANCEIRO SEM COLUNA DE AÇÕES. Base: V204. */
+/* OURO E PRATA V206 — IMPRESSÃO DO FINANCEIRO COM VALORES ALINHADOS À DIREITA E SEM COLUNA DE AÇÕES. Base: V205. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1172,6 +1172,8 @@ function printFinanceReports(){
     .finance-report-table th{background:#f3f7f4;text-align:left;font-size:9pt!important}
     .finance-report-table tr{height:auto!important;min-height:0!important;break-inside:avoid}
     .finance-report-table td:nth-child(1),.finance-report-table td:nth-child(4){white-space:nowrap}
+    .finance-report-table th:nth-child(4),.finance-report-table td:nth-child(4){text-align:right!important}
+    .finance-report-table th:nth-child(4){padding-right:14px!important}.finance-report-table td:nth-child(4){padding-right:14px!important;font-variant-numeric:tabular-nums}
     .finance-report-table td:nth-child(2),.finance-report-table td:nth-child(3){overflow-wrap:anywhere}
     #finance-print-action{border:0;background:#087344;color:#fff;padding:10px 16px;border-radius:7px;font-size:11pt;font-weight:bold;margin:0 0 14px}
     #financePrintSummary,#financePrintSummary>div,.finance-report-block,.finance-report-table{max-width:none!important}
