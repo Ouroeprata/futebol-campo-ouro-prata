@@ -1,4 +1,4 @@
-/* OURO E PRATA V203 — RELATÓRIO DE VOTAÇÃO POR PARTIDA COM ORDENAÇÃO EM TODAS AS COLUNAS. Base: V202. */
+/* OURO E PRATA V204 — RELATÓRIO DE VOTAÇÃO POR PARTIDA COM ORDENAÇÃO EM TODAS AS COLUNAS. Base: V203. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -624,7 +624,7 @@ function printGameRegistrationReport(){
  const printWindow=window.open('','_blank');
  if(!printWindow){toast('Permita janelas pop-up para imprimir a relação.','error');return;}
  printWindow.document.open();
- printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OURO & PRATA — Relação de inscritos</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:8mm}header{text-align:center;margin:0 0 10px}header h1{font-size:15pt;margin:0 0 5px}header p{font-size:9pt;margin:3px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt}th,td{border:1px solid #555;padding:4px 5px;text-align:left;vertical-align:middle;overflow-wrap:anywhere}th{background:#eee;font-weight:700}th:nth-child(1),td:nth-child(1){width:5%}th:nth-child(2),td:nth-child(2){width:8%}th:nth-child(3),td:nth-child(3){width:8%}th:nth-child(4),td:nth-child(4){width:8%}th:nth-child(5),td:nth-child(5){width:30%}th:nth-child(6),td:nth-child(6){width:10%}th:nth-child(7),td:nth-child(7){width:14%}th:nth-child(8),td:nth-child(8){width:5%;text-align:center}th:nth-child(9),td:nth-child(9){width:2%;text-align:center}th:nth-child(10),td:nth-child(10){width:5%;text-align:center}tr{break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}@page{size:A4 landscape;margin:8mm}@media print{body{padding:0}}</style></head><body>${header}${printTable.outerHTML}</body></html>`);
+ printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OURO & PRATA — Relação de inscritos</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:8mm}header{text-align:center;margin:0 0 10px}header h1{font-size:15pt;margin:0 0 5px}header p{font-size:9pt;margin:3px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.5pt}th,td{border:1px solid #555;padding:4px 5px;text-align:left;vertical-align:middle;overflow-wrap:anywhere}th{background:#eee;font-weight:700}th:nth-child(1),td:nth-child(1){width:5%}th:nth-child(2),td:nth-child(2){width:8%}th:nth-child(3),td:nth-child(3){width:8%}th:nth-child(4),td:nth-child(4){width:8%}th:nth-child(5),td:nth-child(5){width:30%}th:nth-child(6),td:nth-child(6){width:10%}th:nth-child(7),td:nth-child(7){width:14%}th:nth-child(8),td:nth-child(8){width:5%;text-align:center}th:nth-child(9),td:nth-child(9){width:2%;text-align:center}th:nth-child(10),td:nth-child(10){width:5%;text-align:center}tr{break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}@page{size:A4 portrait;margin:8mm}@media print{body{padding:0}}</style></head><body>${header}${printTable.outerHTML}</body></html>`);
  printWindow.document.close();
  printWindow.onload=()=>{printWindow.focus();printWindow.print();};
 }
@@ -1147,11 +1147,11 @@ function printFinanceReports(){
   if(!w){toast('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.','error');return;}
   const competition=state.competition?.name||'Campeonato';
   const styles=`<style>
-    @page{size:A4 landscape;margin:8mm}
+    @page{size:A4 portrait;margin:8mm}
     *{box-sizing:border-box!important}
-    html,body{display:block!important;width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important;overflow:visible!important}
+    html,body{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important;overflow:visible!important}
     body{font-family:Arial,Helvetica,sans-serif!important;color:#1f2937;font-size:10pt;line-height:1.35}
-    .print-page{display:block!important;width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important;transform:none!important;zoom:1!important}
+    .print-page{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important;transform:none!important;zoom:1!important}
     h1{font-size:21pt;color:#103b27;margin:0 0 4px}
     .subtitle{font-size:11pt;color:#52645a;margin:0 0 14px}
     #financePrintSummary{display:block;width:100%;margin:0 0 16px}
@@ -1176,12 +1176,12 @@ function printFinanceReports(){
     #finance-print-action{border:0;background:#087344;color:#fff;padding:10px 16px;border-radius:7px;font-size:11pt;font-weight:bold;margin:0 0 14px}
     #financePrintSummary,#financePrintSummary>div,.finance-report-block,.finance-report-table{max-width:none!important}
     @media screen{
-      html,body{width:281mm!important;min-width:281mm!important}
-      .print-page{width:281mm!important;min-width:281mm!important}
+      html,body{width:100%!important;min-width:0!important;max-width:100%!important}
+      .print-page{width:100%!important;min-width:0!important;max-width:100%!important}
     }
     @media print{
-      html,body{width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important;overflow:visible!important}
-      .print-page{width:281mm!important;min-width:281mm!important;max-width:281mm!important;margin:0!important;padding:0!important}
+      html,body{width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important;overflow:visible!important}
+      .print-page{width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important}
       #finance-print-action{display:none!important}
       #financePrintSummary{width:100%!important;display:block!important}
       #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important}
