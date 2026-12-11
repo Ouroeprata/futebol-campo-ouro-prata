@@ -1,4 +1,4 @@
-/* OURO E PRATA V204 — RELATÓRIO DE VOTAÇÃO POR PARTIDA COM ORDENAÇÃO EM TODAS AS COLUNAS. Base: V203. */
+/* OURO E PRATA V205 — IMPRESSÃO DO FINANCEIRO SEM COLUNA DE AÇÕES. Base: V204. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1191,8 +1191,20 @@ function printFinanceReports(){
       .finance-report-table tr{break-inside:avoid!important;page-break-inside:avoid!important}
     }
   </style>`;
+  // Monta uma cópia exclusiva para impressão e remove as ações do relatório.
+  // A tela original permanece intacta, com Alterar e Excluir disponíveis ao administrador.
+  const printRoot=document.createElement('div');
+  printRoot.innerHTML=root.innerHTML;
+  printRoot.querySelectorAll('.finance-actions-col').forEach(cell=>cell.remove());
+  printRoot.querySelectorAll('.finance-report-table colgroup').forEach(group=>{
+    const cols=[...group.querySelectorAll('col')];
+    if(cols.length>4)cols.slice(4).forEach(col=>col.remove());
+  });
+  printRoot.querySelectorAll('.finance-report-table td[colspan]').forEach(cell=>{
+    if(Number(cell.getAttribute('colspan'))>4)cell.setAttribute('colspan','4');
+  });
   w.document.open();
-  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><div class="print-page"><button id="finance-print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${summary?summary.innerHTML:''}${root.innerHTML}</div></body></html>`);
+  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relatório Financeiro</title>${styles}</head><body><div class="print-page"><button id="finance-print-action" onclick="window.print()">Imprimir / Salvar PDF</button><h1>Financeiro da Copa</h1><p class="subtitle">${esc(competition)}</p>${summary?summary.innerHTML:''}${printRoot.innerHTML}</div></body></html>`);
   w.document.close();
   w.focus();
 }
