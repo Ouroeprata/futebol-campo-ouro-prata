@@ -1,4 +1,4 @@
-/* OURO E PRATA V213 — JOGOS: AÇÕES COM PADRÃO VISUAL DO NOVO JOGO, ORDEM E TEXTOS AJUSTADOS. Base: V211. */
+/* OURO E PRATA V214 — FINANCEIRO: RESUMO DA IMPRESSÃO MAIS COMPACTO, COM MENOR ALTURA NOS CARDS. Base: V213. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1152,13 +1152,13 @@ function printFinanceReports(){
     .print-page{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;padding:0!important;transform:none!important;zoom:1!important}
     h1{font-size:21pt;color:#103b27;margin:0 0 4px}
     .subtitle{font-size:11pt;color:#52645a;margin:0 0 14px}
-    #financePrintSummary{display:block;width:100%;margin:0 0 16px}
-    #financePrintSummary>div:first-child{padding:9px 12px!important;font-size:15pt!important;margin-bottom:10px!important}
-    #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:10px!important;margin-top:0!important}
-    #financePrintSummary>div>div{padding:11px 12px!important;border-radius:9px!important;box-shadow:none!important}
-    #financePrintSummary>div>div div:first-child{font-size:10pt!important}
-    #financePrintSummary>div>div div:nth-child(2){font-size:17pt!important;margin-top:7px!important}
-    #financePrintSummary>div>div div:last-child{font-size:8.5pt!important}
+    #financePrintSummary{display:block;width:100%;margin:0 0 10px}
+    #financePrintSummary>div:first-child{padding:6px 10px!important;font-size:14pt!important;margin-bottom:7px!important}
+    #financePrintSummary>div:nth-child(2){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:7px!important;margin-top:0!important}
+    #financePrintSummary>div>div{padding:7px 9px!important;border-radius:8px!important;box-shadow:none!important;min-height:0!important}
+    #financePrintSummary>div>div div:first-child{font-size:9.5pt!important;line-height:1.15!important}
+    #financePrintSummary>div>div div:nth-child(2){font-size:15pt!important;margin-top:4px!important;line-height:1.1!important}
+    #financePrintSummary>div>div div:last-child{font-size:8pt!important;line-height:1.15!important;margin-top:2px!important}
     .finance-report-block{width:100%;max-width:100%;margin:0 0 13px;border:1px solid #d8e2dc;border-radius:7px;overflow:hidden;break-inside:avoid}
     .finance-report-block>div:first-child{padding:9px 11px!important}
     .finance-report-block>div:first-child>div:first-child{font-size:11pt!important}
