@@ -1,4 +1,4 @@
-/* OURO E PRATA V219 — CONFIRMAÇÃO TAMBÉM AO PRESSIONAR ESC COM ALTERAÇÕES NÃO SALVAS. Base: V218. */
+/* OURO E PRATA V220 — CONFIRMAÇÃO NO BOTÃO VOLTAR DO ANDROID/TABLET E ESC. Base: V219. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -65,7 +65,7 @@ const confirmLeaveLineup = async () => {
 const navigateFromLive = async (tab, reportType=null) => {
   if(state.tab===tab && state.reportType===reportType) return true
   if(!(await confirmLeaveLineup())) return false
-  state.tab=tab; state.reportType=reportType; render(); return true
+  state.tab=tab; state.reportType=reportType; if(tab==='ao_vivo')armLiveBackGuard(); render(); return true
 }
 const changeLiveFunction = async nextFunction => {
   if(state.liveFunction===nextFunction)return
@@ -74,7 +74,26 @@ const changeLiveFunction = async nextFunction => {
   render()
 }
 window.addEventListener('beforeunload', e=>{saveLiveRuntimeState();if(hasUnsavedLineupChanges()){e.preventDefault();e.returnValue=''}})
-// V219: intercepta ESC no nível de captura antes que o navegador/atalho feche a tela.
+// V220: cria uma entrada de histórico enquanto o jogo ao vivo está aberto.
+// Isso captura o botão Voltar do Android/Chrome (seta inferior do tablet),
+// que não dispara keydown Escape.
+let liveBackGuardArmed=false, liveBackPromptPending=false, allowLiveBackOnce=false
+const armLiveBackGuard=()=>{
+  if(state.tab!=='ao_vivo' || liveBackGuardArmed) return
+  try{history.pushState({...(history.state||{}),__ouroPrataLiveGuard:true},'',location.href);liveBackGuardArmed=true}catch(err){console.warn('Não foi possível ativar a proteção do botão Voltar.',err)}
+}
+window.addEventListener('popstate',async()=>{
+  if(state.tab!=='ao_vivo'){liveBackGuardArmed=false;return}
+  if(allowLiveBackOnce){allowLiveBackOnce=false;liveBackGuardArmed=false;return}
+  // Recoloca imediatamente a entrada no histórico para impedir a saída antes da confirmação.
+  try{history.pushState({...(history.state||{}),__ouroPrataLiveGuard:true},'',location.href);liveBackGuardArmed=true}catch(err){console.warn('Falha ao restaurar proteção de navegação.',err)}
+  if(liveBackPromptPending || !hasUnsavedLineupChanges()) return
+  liveBackPromptPending=true
+  const mayLeave=await confirmLeaveLineup()
+  liveBackPromptPending=false
+  if(mayLeave){allowLiveBackOnce=true;history.back()}
+})
+// V219: mantém também o tratamento da tecla Escape em teclados físicos.
 window.addEventListener('keydown', async e=>{
   if(e.key!=='Escape' || !hasUnsavedLineupChanges()) return
   if(document.querySelector('#confirmModal')) { e.preventDefault(); e.stopImmediatePropagation(); return }
@@ -4220,6 +4239,7 @@ async function openMatchFromButton(id){state.liveFunction='jogo';
     }
     state.lineupDirty=false;
     state.tab='ao_vivo';
+    armLiveBackGuard();
 
     const cached=state.matches.find(m=>String(m.id)===String(id));
 
