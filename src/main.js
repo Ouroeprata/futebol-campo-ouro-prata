@@ -1,4 +1,4 @@
-/* OURO E PRATA V220 — CONFIRMAÇÃO NO BOTÃO VOLTAR DO ANDROID/TABLET E ESC. Base: V219. */
+/* OURO E PRATA V221 — PROTEÇÃO REFORÇADA DO VOLTAR ANDROID/TABLET COM VERIFICAÇÃO DE ALTERAÇÕES PENDENTES. Base: V220. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -79,19 +79,34 @@ window.addEventListener('beforeunload', e=>{saveLiveRuntimeState();if(hasUnsaved
 // que não dispara keydown Escape.
 let liveBackGuardArmed=false, liveBackPromptPending=false, allowLiveBackOnce=false
 const armLiveBackGuard=()=>{
-  if(state.tab!=='ao_vivo' || liveBackGuardArmed) return
-  try{history.pushState({...(history.state||{}),__ouroPrataLiveGuard:true},'',location.href);liveBackGuardArmed=true}catch(err){console.warn('Não foi possível ativar a proteção do botão Voltar.',err)}
+  if(state.tab!=='ao_vivo' || !state.selectedMatch || liveBackGuardArmed) return
+  try{
+    // Entrada sentinela no histórico: o Voltar do Android/Chrome gera popstate
+    // antes de abandonar a tela do jogo, inclusive em tablets sem tecla Escape.
+    history.pushState({...(history.state||{}),__ouroPrataLiveGuard:true,guardAt:Date.now()},document.title,location.href)
+    liveBackGuardArmed=true
+  }catch(err){console.warn('Não foi possível ativar a proteção do botão Voltar.',err)}
 }
 window.addEventListener('popstate',async()=>{
   if(state.tab!=='ao_vivo'){liveBackGuardArmed=false;return}
   if(allowLiveBackOnce){allowLiveBackOnce=false;liveBackGuardArmed=false;return}
-  // Recoloca imediatamente a entrada no histórico para impedir a saída antes da confirmação.
-  try{history.pushState({...(history.state||{}),__ouroPrataLiveGuard:true},'',location.href);liveBackGuardArmed=true}catch(err){console.warn('Falha ao restaurar proteção de navegação.',err)}
-  if(liveBackPromptPending || !hasUnsavedLineupChanges()) return
+  // Sem alterações pendentes, deixa o botão Voltar funcionar normalmente.
+  if(!hasUnsavedLineupChanges()){liveBackGuardArmed=false;return}
+  // Com alterações pendentes, restaura a sentinela ANTES de abrir a confirmação.
+  try{
+    history.pushState({...(history.state||{}),__ouroPrataLiveGuard:true,guardAt:Date.now()},document.title,location.href)
+    liveBackGuardArmed=true
+  }catch(err){console.warn('Falha ao restaurar proteção de navegação.',err)}
+  if(liveBackPromptPending)return
   liveBackPromptPending=true
-  const mayLeave=await confirmLeaveLineup()
-  liveBackPromptPending=false
-  if(mayLeave){allowLiveBackOnce=true;history.back()}
+  try{
+    const mayLeave=await confirmLeaveLineup()
+    if(mayLeave){allowLiveBackOnce=true;history.back()}
+  }finally{liveBackPromptPending=false}
+})
+window.addEventListener('pageshow',()=>{
+  // Reativa a sentinela quando o navegador restaura a aplicação pelo cache do tablet.
+  if(state.tab==='ao_vivo' && state.selectedMatch){liveBackGuardArmed=false;armLiveBackGuard()}
 })
 // V219: mantém também o tratamento da tecla Escape em teclados físicos.
 window.addEventListener('keydown', async e=>{
@@ -4223,7 +4238,7 @@ function render(){
     else if(state.tab!=='ao_vivo') localStorage.removeItem('ouro_prata_selected_match_v53');
   }catch(e){console.warn('Não foi possível salvar a aba atual.',e)}
   ensureLiveStandingsStyles();ensurePublicMediaStyles();ensureYoutubeCentralFlowStyles();ensureYoutubeTabletLandscapeHeightV17();ensureCustomStyles();
-ensureEventHalfStyles();ensureSumulaStyles();ensureMediaCompactV17();ensureMobileFixV15();ensureMobileFixV16();ensureTabletPortraitV19();ensureTabletPortraitV20();ensureTabletPortraitV22();ensureAthleteToolbarStyles();ensureDatabaseStyles();ensureTabletLandscapePanelStyles();ensureMediaTabletLandscapeStyles();ensureMediaTabletLandscapeV23();ensureReportsFlowScrollFix();ensureReportsCleanStyles();ensureReportsPortraitScrollV50();ensureReportsAllRowsScrollV51();ensureReportsPrintWidthV52();ensureYoutubeStyles();ensureYoutubeTopAreaFix();ensureYoutubePlayerFixV5();const isReports=state.tab==='relatorios';app.innerHTML=`<div class="layout ${isReports?'reports-layout':''}">${nav()}<main class="${isReports?'reports-mode':''}">${isReports?'':header()}${state.loading?'<section class="panel"><div class="empty">Carregando dados...</div></section>':content()}</main></div>`;syncYoutubePersistentPlayer();ensureDigitalWallClockStyles();bind();if(document.getElementById('digitalWallClock'))startDigitalWallClock();else stopDigitalWallClock();if(state.timerStartedAt)startTicker();if(state.eventTimerStartedAt)startEventTicker()}
+ensureEventHalfStyles();ensureSumulaStyles();ensureMediaCompactV17();ensureMobileFixV15();ensureMobileFixV16();ensureTabletPortraitV19();ensureTabletPortraitV20();ensureTabletPortraitV22();ensureAthleteToolbarStyles();ensureDatabaseStyles();ensureTabletLandscapePanelStyles();ensureMediaTabletLandscapeStyles();ensureMediaTabletLandscapeV23();ensureReportsFlowScrollFix();ensureReportsCleanStyles();ensureReportsPortraitScrollV50();ensureReportsAllRowsScrollV51();ensureReportsPrintWidthV52();ensureYoutubeStyles();ensureYoutubeTopAreaFix();ensureYoutubePlayerFixV5();const isReports=state.tab==='relatorios';app.innerHTML=`<div class="layout ${isReports?'reports-layout':''}">${nav()}<main class="${isReports?'reports-mode':''}">${isReports?'':header()}${state.loading?'<section class="panel"><div class="empty">Carregando dados...</div></section>':content()}</main></div>`;if(state.tab==='ao_vivo'&&state.selectedMatch)armLiveBackGuard();syncYoutubePersistentPlayer();ensureDigitalWallClockStyles();bind();if(document.getElementById('digitalWallClock'))startDigitalWallClock();else stopDigitalWallClock();if(state.timerStartedAt)startTicker();if(state.eventTimerStartedAt)startEventTicker()}
 
 async function openMatchFromButton(id){state.liveFunction='jogo';
   try{
