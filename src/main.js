@@ -1,4 +1,4 @@
-/* OURO E PRATA V218 — CONFIRMAÇÃO PARA SALVAR ALTERAÇÕES DA SÚMULA/ESCALAÇÃO ANTES DE SAIR DAS FUNÇÕES AO VIVO. Base: V217. Base: V216. */
+/* OURO E PRATA V219 — CONFIRMAÇÃO TAMBÉM AO PRESSIONAR ESC COM ALTERAÇÕES NÃO SALVAS. Base: V218. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -74,6 +74,13 @@ const changeLiveFunction = async nextFunction => {
   render()
 }
 window.addEventListener('beforeunload', e=>{saveLiveRuntimeState();if(hasUnsavedLineupChanges()){e.preventDefault();e.returnValue=''}})
+// V219: intercepta ESC no nível de captura antes que o navegador/atalho feche a tela.
+window.addEventListener('keydown', async e=>{
+  if(e.key!=='Escape' || !hasUnsavedLineupChanges()) return
+  if(document.querySelector('#confirmModal')) { e.preventDefault(); e.stopImmediatePropagation(); return }
+  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation()
+  await confirmLeaveLineup()
+}, true)
 
 const isAdmin = () => !!state.session && String(state.session.user?.email||'').trim().toLowerCase()===ADMIN_EMAIL && state.profile?.role==='admin'
 const isModerator = () => !!state.session && !!state.moderator?.approved
