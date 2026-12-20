@@ -1,4 +1,4 @@
-/* OURO E PRATA V222 — NUMERAÇÃO DA CAMISA DA PARTIDA NAS OCORRÊNCIAS E RELATÓRIOS DO VOLTAR ANDROID/TABLET COM VERIFICAÇÃO DE ALTERAÇÕES PENDENTES. Base: V220. */
+/* OURO E PRATA V223 — CORREÇÃO DA LISTA PÚBLICA DA SELEÇÃO DA COPA: FALLBACK SEGURO QUANDO A LISTA DE ELEGIBILIDADE NÃO FOR CARREGADA. Base: V222. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -265,7 +265,7 @@ async function loadCompetitionData(){
   ]);
   state.selectionConfigs=sc.error?[]:(sc.data||[]);
   state.selectionBallots=sb.error?[]:(sb.data||[]);
-  state.copaSelectionEligibility=se.error?[]:(se.data||[]);
+  state.copaSelectionEligibility=se.error?[]:(se.data||[]);if(se.error)console.warn('V223: lista de elegibilidade da Seleção da Copa não foi carregada; votação pública usará os atletas cadastrados nas categorias correspondentes.',se.error.message);
   syncVotingResetState();
   state.matches.sort((x,y)=>new Date(x.scheduled_at||0)-new Date(y.scheduled_at||0))
   // Garante que a Final exista assim que as duas semifinais forem cadastradas.
@@ -1612,7 +1612,7 @@ function copaSelectionWindow(type){
  if(now<a)return {cfg,open:false,label:`Abre em ${fmtDate(cfg.opens_at)}.`};if(now>b)return {cfg,open:false,label:`Encerrada em ${fmtDate(cfg.closes_at)}.`};return {cfg,open:true,label:`Aberta até ${fmtDate(cfg.closes_at)}.`};
 }
 function copaSelectionAdminCandidates(type){return state.players.filter(p=>{const c=String(p.category||'').trim().toLowerCase();return type==='diamante'?c==='diamante':c==='ouro'||c==='prata'}).sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR'));}
-function copaSelectionCandidates(type){const allowed=new Set((state.copaSelectionEligibility||[]).filter(x=>x.selection_type===type&&x.enabled!==false).map(x=>String(x.player_id)));return copaSelectionAdminCandidates(type).filter(p=>allowed.has(String(p.id)));}
+function copaSelectionCandidates(type){const base=copaSelectionAdminCandidates(type);const eligibility=(state.copaSelectionEligibility||[]).filter(x=>x.selection_type===type&&x.enabled!==false);/* Se houver liberações cadastradas, respeita exatamente a seleção do administrador. Se a consulta pública falhar ou vier vazia, não bloqueia a votação: apresenta os atletas da categoria correspondente. */if(!eligibility.length)return base;const allowed=new Set(eligibility.map(x=>String(x.player_id)));return base.filter(p=>allowed.has(String(p.id)));}
 function copaEligibilityAdminPanel(type){if(!isAdmin())return '';const selected=new Set((state.copaSelectionEligibility||[]).filter(x=>x.selection_type===type&&x.enabled!==false).map(x=>String(x.player_id)));const players=copaSelectionAdminCandidates(type);return `<details class="copa-eligibility-admin"><summary>⚙️ Administrar atletas aptos a receber votos (${selected.size} marcados)</summary><p class="muted">Marque somente os atletas que poderão receber votos nesta seleção. A lista pública mostrará apenas os marcados.</p><div class="copa-list">${players.map(p=>`<label class="copa-player"><input type="checkbox" data-copa-eligible="${type}" value="${esc(p.id)}" ${selected.has(String(p.id))?'checked':''}><span><b>${esc(p.full_name||p.name||'—')}</b><small>${esc(p.nickname||'')} · ${esc(p.position||'Posição não informada')} · ${esc(cat(p.category))} · ${esc(teamName(p.team_id))}</small></span></label>`).join('')||'<div class="empty">Nenhum atleta cadastrado nesta categoria.</div>'}</div><div class="copa-actions"><b>${players.length} atleta(s) disponíveis para marcação</b><button class="primary" data-copa-eligibility-save="${type}">Salvar atletas aptos</button></div></details>`;}
 
 function copaIsGoalkeeper(player){
