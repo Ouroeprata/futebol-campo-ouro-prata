@@ -1,4 +1,4 @@
-/* OURO E PRATA V226 — CORREÇÃO DA LISTA PÚBLICA DA SELEÇÃO DA COPA: FALLBACK SEGURO QUANDO A LISTA DE ELEGIBILIDADE NÃO FOR CARREGADA. Base: V222. */
+/* OURO E PRATA V231 — COLETÂNEA: SUBSTITUIÇÃO DA LOGO DA COPA DAS NAÇÕES PELA ARTE FORNECIDA. Base: V230. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
