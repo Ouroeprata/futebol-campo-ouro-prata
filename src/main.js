@@ -1,4 +1,4 @@
-/* OURO E PRATA V224 — CORREÇÃO DA LISTA PÚBLICA DA SELEÇÃO DA COPA: FALLBACK SEGURO QUANDO A LISTA DE ELEGIBILIDADE NÃO FOR CARREGADA. Base: V222. */
+/* OURO E PRATA V225 — CORREÇÃO DA LISTA PÚBLICA DA SELEÇÃO DA COPA: FALLBACK SEGURO QUANDO A LISTA DE ELEGIBILIDADE NÃO FOR CARREGADA. Base: V222. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1806,7 +1806,6 @@ async function buildCopaCollectionReport(){
   const teamsBody=teamRows.length?`<ol>${teamRows.map(t=>`<li>${flag(t.name)} ${esc(t.name)}${state.groups.find(g=>g.id===t.group_id)?` — ${esc(state.groups.find(g=>g.id===t.group_id).name)}`:''}</li>`).join('')}</ol>`:'<p>Nenhuma equipe cadastrada.</p>';
   const athletesBody=playerRows.length?`<table class="report-compact-table"><thead><tr><th>Atleta</th><th>Apelido</th><th>Equipe</th><th>Categoria</th><th>Posição</th></tr></thead><tbody>${playerRows.map(p=>`<tr><td>${esc(p.full_name||p.name||'—')}</td><td>${esc(p.nickname||'—')}</td><td>${esc(teamName(p.team_id)||'—')}</td><td>${esc(cat(p.category)||'—')}</td><td>${esc(p.position||'—')}</td></tr>`).join('')}</tbody></table>`:'<p>Nenhum atleta cadastrado.</p>';
   const sponsorsBody=sponsors.length?`<div class="collection-sponsors">${sponsors.map(s=>`<div>${s.logo_url?`<img src="${esc(s.logo_url)}" alt="${esc(s.name)}">`:''}<b>${esc(s.name)}</b></div>`).join('')}</div>`:'<p>Nenhum patrocinador ativo cadastrado.</p>';
-  const qr=`<div class="collection-qr"><div id="collectionSiteQr" class="collection-qr-code" data-qr-url="https://ouroeprata.vercel.app"></div><b>ouroeprata.vercel.app</b><p>Escaneie para acessar o site oficial.</p></div>`;
   const section=(n,t,b)=>`<section class="collection-section"><h2>${n}. ${t}</h2>${b}</section>`;
   const collection=`<div class="copa-collection" id="copaCollectionDocument">
     <section class="collection-cover">
@@ -1815,28 +1814,22 @@ async function buildCopaCollectionReport(){
       <h1>${esc(competitionName)}</h1><h2>${esc(season)} • OURO / PRATA / DIAMANTE</h2>
       <div class="collection-cover-rule"></div><p>COLETÂNEA OFICIAL</p><p>Resultados • Súmulas • Atletas • Arbitragem • Classificações</p>${qr}
     </section>
-    ${section('01','QR Code do site',qr)}
-    ${section('02','Arbitragem',officialsBody)}
-    ${section('03','Equipes participantes',teamsBody)}
-    ${section('04','Atletas — ordem alfabética',athletesBody)}
-    ${section('05','Jogos e resultados',gamesBody)}
-    ${section('06','Súmulas dos jogos',matchSheets||'<p>Nenhuma súmula disponível.</p>')}
-    ${section('07','Artilheiros',reportContent('artilheiros'))}
-    ${section('08','Classificação dos grupos',reportContent('grupos'))}
-    ${section('09','Classificação geral',reportContent('classificacao'))}
-    ${section('10','Cartões — ordem alfabética dos atletas',reportContent('cartoes'))}
-    ${section('11','Patrocinadores',sponsorsBody)}
+    ${section('01','Arbitragem',officialsBody)}
+    ${section('02','Equipes participantes',teamsBody)}
+    ${section('03','Atletas — ordem alfabética',athletesBody)}
+    ${section('04','Jogos e resultados',gamesBody)}
+    ${section('05','Súmulas dos jogos',matchSheets||'<p>Nenhuma súmula disponível.</p>')}
+    ${section('06','Artilheiros',reportContent('artilheiros'))}
+    ${section('07','Classificação dos grupos',reportContent('grupos'))}
+    ${section('08','Classificação geral',reportContent('classificacao'))}
+    ${section('09','Cartões — ordem alfabética dos atletas',reportContent('cartoes'))}
+    ${section('10','Patrocinadores',sponsorsBody)}
   </div>`;
   document.querySelector('#collectionPrintHost')?.remove();
   const host=document.createElement('div');host.id='collectionPrintHost';host.innerHTML=collection;document.body.appendChild(host);
-  const qrNode=host.querySelector('#collectionSiteQr');
-  if(qrNode){
-    const url='https://api.qrserver.com/v1/create-qr-code/?size=220x220&data='+encodeURIComponent('https://ouroeprata.vercel.app');
-    qrNode.innerHTML=`<img src="${url}" alt="QR Code do site Ouro e Prata">`;
-  }
-  return `<div class="report-preview"><div class="report-title-row"><h2>Coletânea oficial — ${esc(season)}</h2><button class="primary no-print" data-collection-print>🖨️ Imprimir / Salvar PDF</button></div><p class="muted">Documento completo organizado em capa e 11 seções. O QR Code direciona ao site oficial.</p><div class="collection-preview">${collection}</div></div>`;
+  return `<div class="report-preview"><div class="report-title-row"><h2>Coletânea oficial — ${esc(season)}</h2><button class="primary no-print" data-collection-print>🖨️ Imprimir / Salvar PDF</button></div><p class="muted">Documento completo organizado em capa e 10 seções.</p><div class="collection-preview">${collection}</div></div>`;
 }
-function reportContent(type){let title=({jogos:'Relatório de jogos',sumula:'Súmula do Jogo',atletas:'Relatório de atletas',atletas_equipe:'Atletas por equipe',equipes:'Relatório de equipes',cartoes:'Cartões',artilheiros:'Artilheiros',votos_partidas:'Votação por partida',votos_atletas:'Banco de votos',votacao_final:'Votação melhor atleta final',selecao_copa:'Seleção da Copa',classificacao:'Classificação',grupos:'Classificação por grupo'})[type];let body='';if(type==='coletanea')return '<div class="report-preview"><div class="report-title-row"><h2>Coletânea oficial</h2><button class="primary" data-build-collection>📚 Montar coletânea completa</button></div><p class="muted">Gera a capa, QR Code e todas as seções solicitadas com os dados atuais do campeonato.</p><div id="collectionBuildResult"></div></div>';if(type==='sumula'){body=`<div class="sumula-selector no-print"><label>Selecione a partida<select id="reportMatchSelect"><option value="">Selecione...</option>${state.matches.map(x=>`<option value="${x.id}" ${x.id===state.reportMatchId?'selected':''}>${esc(teamName(x.home_team_id))} × ${esc(teamName(x.away_team_id))} • ${fmtDate(x.scheduled_at)}</option>`).join('')}</select></label></div>${sumulaReport(state.reportMatchId?state.selectedMatch:null)}`}if(type==='jogos')body=matchesTable(false,null,'report');if(type==='atletas'||type==='atletas_equipe'){const players=state.players.slice();body=`${type==='atletas_equipe'?athleteReportByTeamContinuous():athleteReportTable(players)}`}if(type==='equipes'){const stats=teamTournamentStats().slice().sort((a,b)=>a.gc-b.gc||b.gp-a.gp||a.team.name.localeCompare(b.team.name));body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Equipe</th><th>Grupo</th><th>J</th><th>GP</th><th>GC</th><th>Média GC</th><th>SG</th></tr></thead><tbody>${stats.map((r,i)=>`<tr><td>${i+1}</td><td>${flag(r.team.name)} ${esc(r.team.name)}</td><td>${esc(state.groups.find(g=>g.id===r.team.group_id)?.name||'—')}</td><td>${r.games}</td><td><b>${r.gp}</b></td><td><b>${r.gc}</b></td><td><b>${r.games?((r.gc/r.games).toFixed(2)).replace('.',','):'0,00'}</b></td><td>${r.gp-r.gc}</td></tr>`).join('')}</tbody></table></div>`;}if(type==='artilheiros'){const map=scorersAllPhases();const totalGols=Object.values(map).reduce((total,gols)=>total+(Number(gols)||0),0);body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Atleta</th><th>Equipe</th><th>Gols</th></tr></thead><tbody>${Object.entries(map).sort((a,b)=>b[1]-a[1]||playerName(a[0]).localeCompare(playerName(b[0]))).map(([id,n],i)=>`<tr><td>${i+1}</td><td>${esc(playerName(id))}</td><td>${flag(teamName(state.players.find(p=>p.id===id)?.team_id))} ${esc(teamName(state.players.find(p=>p.id===id)?.team_id))}</td><td><b>${n}</b></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Nenhum gol registrado.</td></tr>'}</tbody><tfoot><tr><td colspan="3" style="text-align:right;font-weight:700">TOTAL DE GOLS</td><td><b>${totalGols}</b></td></tr></tfoot></table></div>`}
+function reportContent(type){let title=({jogos:'Relatório de jogos',sumula:'Súmula do Jogo',atletas:'Relatório de atletas',atletas_equipe:'Atletas por equipe',equipes:'Relatório de equipes',cartoes:'Cartões',artilheiros:'Artilheiros',votos_partidas:'Votação por partida',votos_atletas:'Banco de votos',votacao_final:'Votação melhor atleta final',selecao_copa:'Seleção da Copa',classificacao:'Classificação',grupos:'Classificação por grupo'})[type];let body='';if(type==='coletanea')return '<div class="report-preview"><div class="report-title-row"><h2>Coletânea oficial</h2><button class="primary" data-build-collection>📚 Montar coletânea completa</button></div><p class="muted">Gera a capa e todas as seções solicitadas com os dados atuais do campeonato.</p><div id="collectionBuildResult"></div></div>';if(type==='sumula'){body=`<div class="sumula-selector no-print"><label>Selecione a partida<select id="reportMatchSelect"><option value="">Selecione...</option>${state.matches.map(x=>`<option value="${x.id}" ${x.id===state.reportMatchId?'selected':''}>${esc(teamName(x.home_team_id))} × ${esc(teamName(x.away_team_id))} • ${fmtDate(x.scheduled_at)}</option>`).join('')}</select></label></div>${sumulaReport(state.reportMatchId?state.selectedMatch:null)}`}if(type==='jogos')body=matchesTable(false,null,'report');if(type==='atletas'||type==='atletas_equipe'){const players=state.players.slice();body=`${type==='atletas_equipe'?athleteReportByTeamContinuous():athleteReportTable(players)}`}if(type==='equipes'){const stats=teamTournamentStats().slice().sort((a,b)=>a.gc-b.gc||b.gp-a.gp||a.team.name.localeCompare(b.team.name));body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Equipe</th><th>Grupo</th><th>J</th><th>GP</th><th>GC</th><th>Média GC</th><th>SG</th></tr></thead><tbody>${stats.map((r,i)=>`<tr><td>${i+1}</td><td>${flag(r.team.name)} ${esc(r.team.name)}</td><td>${esc(state.groups.find(g=>g.id===r.team.group_id)?.name||'—')}</td><td>${r.games}</td><td><b>${r.gp}</b></td><td><b>${r.gc}</b></td><td><b>${r.games?((r.gc/r.games).toFixed(2)).replace('.',','):'0,00'}</b></td><td>${r.gp-r.gc}</td></tr>`).join('')}</tbody></table></div>`;}if(type==='artilheiros'){const map=scorersAllPhases();const totalGols=Object.values(map).reduce((total,gols)=>total+(Number(gols)||0),0);body=`<div class="tablewrap"><table class="report-compact-table"><thead><tr><th>#</th><th>Atleta</th><th>Equipe</th><th>Gols</th></tr></thead><tbody>${Object.entries(map).sort((a,b)=>b[1]-a[1]||playerName(a[0]).localeCompare(playerName(b[0]))).map(([id,n],i)=>`<tr><td>${i+1}</td><td>${esc(playerName(id))}</td><td>${flag(teamName(state.players.find(p=>p.id===id)?.team_id))} ${esc(teamName(state.players.find(p=>p.id===id)?.team_id))}</td><td><b>${n}</b></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Nenhum gol registrado.</td></tr>'}</tbody><tfoot><tr><td colspan="3" style="text-align:right;font-weight:700">TOTAL DE GOLS</td><td><b>${totalGols}</b></td></tr></tfoot></table></div>`}
 
 function copaSelectionReport(){
   const ballots=state.selectionBallots||[];
