@@ -1,4 +1,4 @@
-/* OURO E PRATA V232 — COLETÂNEA: INCLUSÃO DO RODAPÉ “DESENVOLVIDO POR LUCKMANN” NA IMPRESSÃO. Base: V231. */
+/* OURO E PRATA V233 — COLETÂNEA: RODAPÉ “DESENVOLVIDO POR LUCKMANN” INSERIDO DIRETAMENTE NA CAPA. Base: V232. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -1815,7 +1815,7 @@ async function buildCopaCollectionReport(){
       <div class="collection-logos"><img src="${logoOuroPrata}" alt="Logo Ouro e Prata"><img src="${logoCopaNacoes}" alt="Logo Copa das Nações"></div>
       <div class="collection-kicker">PUBLICAÇÃO OFICIAL • MEMÓRIA ESPORTIVA</div>
       <h1>${esc(competitionName)}</h1><h2>${esc(season)} • OURO / PRATA / DIAMANTE</h2>
-      <div class="collection-cover-rule"></div><p>COLETÂNEA OFICIAL</p><p>Resultados • Súmulas • Atletas • Arbitragem • Classificações</p>
+      <div class="collection-cover-rule"></div><p>COLETÂNEA OFICIAL</p><p>Resultados • Súmulas • Atletas • Arbitragem • Classificações</p><div class="collection-cover-footer">Desenvolvido por Luckmann</div>
     </section>
     ${section('01','Arbitragem',officialsBody)}
     ${section('02','Equipes participantes',teamsBody)}
@@ -4182,7 +4182,8 @@ function printCopaCollectionV230(){
     html,body{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important}
     body{font-family:Arial,Helvetica,sans-serif!important;color:#172b24!important}
     .copa-collection{display:block!important;width:100%!important;max-width:none!important;margin:0!important;padding:0!important;overflow:visible!important}
-    .collection-cover{height:auto!important;min-height:0!important;max-height:none!important;margin:0 0 12mm!important;padding:18mm 10mm!important;break-after:page;page-break-after:always;box-sizing:border-box!important}
+    .collection-cover{position:relative!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0 0 12mm!important;padding:18mm 10mm 28mm!important;break-after:page;page-break-after:always;box-sizing:border-box!important}
+    .collection-cover-footer{position:absolute!important;left:10mm!important;right:10mm!important;bottom:9mm!important;text-align:center!important;font:700 9pt Arial,Helvetica,sans-serif!important;color:#075b3e!important;letter-spacing:.35px!important}
     .collection-section{display:block!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0 0 8mm!important;padding:0!important;overflow:visible!important;break-before:auto!important;page-break-before:auto!important;break-inside:auto!important;page-break-inside:auto!important}
     .collection-section h2{break-after:avoid-page;page-break-after:avoid;font-size:20px}
     .collection-match-sheet{break-before:auto!important;page-break-before:auto!important}
@@ -4192,7 +4193,7 @@ function printCopaCollectionV230(){
     img{max-width:100%!important}
     .collection-sponsors{grid-template-columns:repeat(3,minmax(0,1fr))!important}
     @media screen{body{padding:12mm!important}.collection-cover{min-height:240mm!important}}
-  </style></head><body>${content.outerHTML}<div class="collection-print-footer">Desenvolvido por Luckmann</div><script>
+  </style></head><body>${content.outerHTML}<script>
     window.addEventListener('load',()=>{const imgs=[...document.images];Promise.all(imgs.map(img=>img.complete?Promise.resolve():new Promise(resolve=>{img.onload=img.onerror=resolve}))).then(()=>setTimeout(()=>window.print(),350));});
   <\/script></body></html>`;
   w.document.open();w.document.write(html);w.document.close();
