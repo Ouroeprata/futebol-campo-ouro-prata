@@ -1,4 +1,4 @@
-/* OURO E PRATA V242 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
+/* OURO E PRATA V243 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -2378,7 +2378,6 @@ async function exportSelectedPlayers(){
   const sourceTeams=sourceTeamsRes.data||[],destTeams=destTeamsRes.data||[];
   const sourceTeamIds=sourceTeams.map(t=>t.id);
   if(!sourceTeamIds.length)return toast('O campeonato de origem não possui seleções cadastradas.','error');
-  if(!destTeams.length)return toast('O campeonato de destino não possui seleções cadastradas.','error');
 
   const normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('pt-BR');
   const playerIds=checked.map(cb=>cb.dataset.exportPlayer);
