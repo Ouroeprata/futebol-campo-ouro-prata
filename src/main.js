@@ -1,4 +1,4 @@
-/* OURO E PRATA V231 — COLETÂNEA: SUBSTITUIÇÃO DA LOGO DA COPA DAS NAÇÕES PELA ARTE FORNECIDA. Base: V230. */
+/* OURO E PRATA V232 — COLETÂNEA: INCLUSÃO DO RODAPÉ “DESENVOLVIDO POR LUCKMANN” NA IMPRESSÃO. Base: V231. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -4178,7 +4178,7 @@ function printCopaCollectionV230(){
   if(!w)return toast('Permita a abertura da janela de impressão para gerar o PDF.','error');
   const styles=[...document.querySelectorAll('style,link[rel="stylesheet"]')].map(x=>x.outerHTML).join('');
   const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coletânea — 2ª Copa das Nações 2026</title>${styles}<style>
-    @page{size:A4 portrait;margin:10mm}
+    @page{size:A4 portrait;margin:10mm 10mm 18mm}
     html,body{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important}
     body{font-family:Arial,Helvetica,sans-serif!important;color:#172b24!important}
     .copa-collection{display:block!important;width:100%!important;max-width:none!important;margin:0!important;padding:0!important;overflow:visible!important}
@@ -4192,7 +4192,7 @@ function printCopaCollectionV230(){
     img{max-width:100%!important}
     .collection-sponsors{grid-template-columns:repeat(3,minmax(0,1fr))!important}
     @media screen{body{padding:12mm!important}.collection-cover{min-height:240mm!important}}
-  </style></head><body>${content.outerHTML}<script>
+  </style></head><body>${content.outerHTML}<div class="collection-print-footer">Desenvolvido por Luckmann</div><script>
     window.addEventListener('load',()=>{const imgs=[...document.images];Promise.all(imgs.map(img=>img.complete?Promise.resolve():new Promise(resolve=>{img.onload=img.onerror=resolve}))).then(()=>setTimeout(()=>window.print(),350));});
   <\/script></body></html>`;
   w.document.open();w.document.write(html);w.document.close();
