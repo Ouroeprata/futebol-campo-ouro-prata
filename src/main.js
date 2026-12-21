@@ -1,4 +1,4 @@
-/* OURO E PRATA V241 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
+/* OURO E PRATA V242 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -286,7 +286,21 @@ async function loadCompetitionData(){
   } else { state.financeCategories=[]; }
   const tids=state.teams.map(x=>x.id)
   const playerSource=isAdmin()?'players':'players_public';
-  const pr=tids.length?await supabase.from(playerSource).select('*').in('team_id',tids):{data:[]}; state.players=pr.data||[]
+  let pr={data:[]};
+  if(tids.length){
+    const linked=await supabase.from(playerSource).select('*').in('team_id',tids);
+    if(linked.error)console.warn('Falha ao carregar atletas vinculados:',linked.error.message);
+    pr.data=linked.data||[];
+  }
+  // Atletas transferidos aguardando vínculo aparecem no cadastro do campeonato para o administrador.
+  if(isAdmin()){
+    const pending=await supabase.from('players').select('*').is('team_id',null).eq('competition_id',state.competition.id);
+    if(!pending.error){
+      const ids=new Set((pr.data||[]).map(x=>String(x.id)));
+      pr.data=[...(pr.data||[]),...(pending.data||[]).filter(x=>!ids.has(String(x.id)))];
+    } else console.warn('Falha ao carregar atletas aguardando seleção:',pending.error.message);
+  }
+  state.players=pr.data||[]
   const mids=state.matches.map(x=>x.id)
   const [er,lr]=await Promise.all([
     mids.length?supabase.from('match_events').select('*').in('match_id',mids).order('created_at',{ascending:true}):Promise.resolve({data:[]}),
@@ -2248,7 +2262,7 @@ async function openPlayerExportModal(){
         <h2>📋 Transferir atletas</h2>
 
         <p class="muted">
-          Os atletas serão <b>copiados</b> para o campeonato de destino e permanecerão no campeonato de origem. A seleção será vinculada automaticamente pelo nome, sem escolha individual.
+          Os atletas serão <b>copiados</b> para o campeonato de destino e permanecerão no campeonato de origem. Os atletas ficarão sem seleção no destino. Depois, você poderá vinculá-los pelo cadastro de atletas dentro do campeonato.
         </p>
 
         <div class="formgrid">
@@ -2318,7 +2332,7 @@ async function loadPlayerExportTeams(){
   if(dst.error)return toast('Erro ao carregar times do destino: '+dst.error.message,'error');
   const sourceTeams=src.data||[],destTeams=dst.data||[];
   if(!sourceTeams.length){box.innerHTML='<div class="empty">O campeonato de origem não possui times cadastrados.</div>';return}
-  if(!destTeams.length){box.innerHTML='<div class="empty">O campeonato de destino não possui seleções cadastradas. Cadastre as seleções do campeonato de destino antes de transferir.</div>';return}
+  
 
   const sourceIds=sourceTeams.map(t=>t.id);
   const pr=await supabase.from('players').select('*').in('team_id',sourceIds);
@@ -2328,11 +2342,8 @@ async function loadPlayerExportTeams(){
 
   const teamMap=new Map(sourceTeams.map(t=>[String(t.id),t.name]));
   const normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('pt-BR');
-  const destinationByName=new Map(destTeams.map(t=>[normalize(t.name),t]));
-  const destinationByCountry=new Map(destTeams.filter(t=>t.country).map(t=>[normalize(t.country),t]));
   const rows=players.slice().sort((a,b)=>(teamMap.get(String(a.team_id))||'').localeCompare(teamMap.get(String(b.team_id))||'','pt-BR')||(Number(a.registration_number)||999999)-(Number(b.registration_number)||999999)||(a.full_name||a.name||'').localeCompare(b.full_name||b.name||'','pt-BR')).map(p=>{
     const sourceTeam=sourceTeams.find(t=>String(t.id)===String(p.team_id));
-    const automaticDest=destinationByName.get(normalize(sourceTeam?.name))||destinationByCountry.get(normalize(sourceTeam?.country));
     return `<tr>
       <td><input type="checkbox" data-export-player="${esc(p.id)}" checked></td>
       <td><b>${esc(p.registration_number??'—')}</b></td>
@@ -2341,10 +2352,10 @@ async function loadPlayerExportTeams(){
       <td>${esc(cat(p.category))}</td>
       <td><b>${esc(p.shirt_number??'—')}</b></td>
       <td>${esc(sourceTeam?.name||'—')}</td>
-      <td>${automaticDest?`${flag(automaticDest.name)} ${esc(automaticDest.name)}`:'<span class="error">Seleção correspondente não encontrada</span>'}</td>
+      <td><span class="muted">Aguardando vínculo no destino</span></td>
     </tr>`;
   }).join('');
-  box.innerHTML=`<p class="muted">Os atletas serão copiados automaticamente para a seleção de mesmo nome no campeonato de destino. Não é necessário escolher uma seleção para cada atleta. Todos vêm marcados; desmarque os que não deseja copiar.</p><table><tr><th>Transferir</th><th>Nº Cadastro</th><th>Nome completo</th><th>Apelido</th><th>Categoria</th><th>Camisa</th><th>Seleção de origem</th><th>Seleção vinculada automaticamente</th></tr>${rows}</table>`;
+  box.innerHTML=`<p class="muted">Os atletas serão copiados sem seleção no campeonato de destino. Depois, acesse Atletas e use Alterar para vinculá-los à seleção desejada. Todos vêm marcados; desmarque os que não deseja copiar.</p><table><tr><th>Transferir</th><th>Nº Cadastro</th><th>Nome completo</th><th>Apelido</th><th>Categoria</th><th>Camisa</th><th>Seleção de origem</th><th>Vínculo no destino</th></tr>${rows}</table>`;
 }
 
 async function exportSelectedPlayers(){
@@ -2370,8 +2381,6 @@ async function exportSelectedPlayers(){
   if(!destTeams.length)return toast('O campeonato de destino não possui seleções cadastradas.','error');
 
   const normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('pt-BR');
-  const destinationByName=new Map(destTeams.map(t=>[normalize(t.name),t]));
-  const destinationByCountry=new Map(destTeams.filter(t=>t.country).map(t=>[normalize(t.country),t]));
   const playerIds=checked.map(cb=>cb.dataset.exportPlayer);
   const playersRes=await supabase.from('players').select('*').in('id',playerIds).in('team_id',sourceTeamIds);
   if(playersRes.error)return toast('Erro ao localizar os atletas: '+playersRes.error.message,'error');
@@ -2379,23 +2388,17 @@ async function exportSelectedPlayers(){
   const selected=checked.map(cb=>byId.get(String(cb.dataset.exportPlayer))).filter(Boolean);
   if(selected.length!==checked.length)return toast('Alguns atletas selecionados não foram encontrados na origem. Atualize a lista e tente novamente.','error');
 
-  const planned=[],unmatched=[];
-  for(const p of selected){
-    const sourceTeam=sourceTeams.find(t=>String(t.id)===String(p.team_id));
-    const dest=destinationByName.get(normalize(sourceTeam?.name))||destinationByCountry.get(normalize(sourceTeam?.country));
-    if(!dest){unmatched.push(`${p.full_name||p.name} (${sourceTeam?.name||'seleção sem nome'})`);continue;}
-    planned.push({p,dest});
-  }
-  if(unmatched.length){
-    const sample=unmatched.slice(0,5).join('; ');
-    return toast(`Transferência cancelada: não encontrei seleção correspondente no destino para ${unmatched.length} atleta(s). Confira se os nomes das seleções são iguais. ${sample}`,'error');
-  }
+  const planned=selected.map(p=>({p}));
   if(!planned.length)return toast('Nenhum atleta válido para transferir.','error');
 
   const destTeamIds=destTeams.map(t=>t.id);
-  const existingRes=await supabase.from('players').select('team_id,full_name,name').in('team_id',destTeamIds);
-  if(existingRes.error)return toast('Erro ao verificar atletas já cadastrados no destino: '+existingRes.error.message,'error');
-  const existing=new Set((existingRes.data||[]).map(x=>`${String(x.team_id)}|${normalize(x.full_name||x.name||'')}`));
+  const [existingLinkedRes,existingPendingRes]=await Promise.all([
+    destTeamIds.length?supabase.from('players').select('id,full_name,name').in('team_id',destTeamIds):Promise.resolve({data:[],error:null}),
+    supabase.from('players').select('id,full_name,name').is('team_id',null).eq('competition_id',destCompetitionId)
+  ]);
+  if(existingLinkedRes.error)return toast('Erro ao verificar atletas já vinculados no destino: '+existingLinkedRes.error.message,'error');
+  if(existingPendingRes.error)return toast('Erro ao verificar atletas aguardando seleção no destino: '+existingPendingRes.error.message,'error');
+  const existing=new Set([...(existingLinkedRes.data||[]),...(existingPendingRes.data||[])].map(x=>normalize(x.full_name||x.name||'')));
   const rows=[],duplicates=[];
   for(const x of planned){
     const fullName=String(x.p.full_name||x.p.name||'').trim();
@@ -2403,10 +2406,11 @@ async function exportSelectedPlayers(){
     if(x.p.registration_number===null||x.p.registration_number===undefined||!Number.isFinite(Number(x.p.registration_number))){
       return toast(`O atleta ${fullName} está sem número de cadastro. Corrija o cadastro antes de transferir.`,'error');
     }
-    const key=`${String(x.dest.id)}|${normalize(fullName)}`;
+    const key=normalize(fullName);
     if(existing.has(key)){duplicates.push(fullName);continue;}
     const row={
-      team_id:x.dest.id,
+      team_id:null,
+      competition_id:destCompetitionId,
       // registration_number é NOT NULL no schema real de public.players.
       // A transferência preserva o número privado já atribuído ao atleta.
       registration_number:Number(x.p.registration_number),
@@ -2425,7 +2429,7 @@ async function exportSelectedPlayers(){
     rows.push(row);existing.add(key);
   }
   if(!rows.length)return toast(`Nenhum atleta novo para copiar. ${duplicates.length} já estava(m) cadastrado(s) no destino.`,'error');
-  const msg=`Copiar ${rows.length} atleta(s) para o campeonato de destino? A seleção será vinculada automaticamente pelo nome. Os atletas permanecerão também no campeonato de origem.${duplicates.length?` ${duplicates.length} duplicado(s) serão ignorado(s).`:''}`;
+  const msg=`Copiar ${rows.length} atleta(s) para o campeonato de destino sem vincular a uma seleção? Depois, você poderá escolher a seleção no cadastro de atletas. Os atletas permanecerão também no campeonato de origem.${duplicates.length?` ${duplicates.length} duplicado(s) serão ignorado(s).`:''}`;
   if(!(await askConfirm(msg)))return;
 
   const ok=[],failed=[];
@@ -2561,7 +2565,7 @@ function crudModal(type,id=null){if(!guardClosedCompetition('a edição de cadas
   const val=(key='')=>esc(current?.[key]??'');
   let body='';
   if(type==='team') body=`${common}<h2>${current?'Alterar time':'Novo time'}</h2><input id="fName" value="${val('name')}" placeholder="Nome do time" required><input id="fCountry" value="${val('country')}" placeholder="País / seleção"><select id="fGroup"><option value="">Sem grupo</option>${state.groups.slice().sort((a,b)=>a.position-b.position).map(g=>`<option value="${g.id}" ${current?.group_id===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="team" data-id="${id||''}">💾 Salvar</button></div>`;
-  if(type==='player') body=`${common}<h2>${current?'Alterar atleta':'Novo atleta'}</h2>${current?`<input value="Nº de cadastro: ${esc(current.registration_number??'—')}" readonly title="Número gerado automaticamente e não pode ser alterado.">`:'<input value="Nº de cadastro: automático" readonly title="O número será gerado automaticamente ao salvar.">'}<input id="fFullName" value="${val('full_name')||val('name')}" placeholder="Nome completo" required><input id="fNickname" value="${val('nickname')}" placeholder="Apelido"><input id="fBirthDate" type="date" value="${val('birth_date')}"><select id="fTeam">${state.teams.map(t=>`<option value="${t.id}" ${current?.team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fCategory"><option value="">Categoria</option><option value="ouro" ${current?.category==='ouro'?'selected':''}>Ouro</option><option value="prata" ${current?.category==='prata'?'selected':''}>Prata</option><option value="diamante" ${current?.category==='diamante'?'selected':''}>Diamante</option></select><select id="fPosition"><option value="">Posição</option>${['Goleiro','Lateral Direito','Lateral Esquerdo','Zagueiro','Meio-Campo','Atacante'].map(x=>`<option ${current?.position===x?'selected':''}>${x}</option>`).join('')}</select><input id="fNumber" type="number" min="1" max="99" value="${current?.shirt_number??''}" placeholder="Número"><div class="file-field"><label>Foto do atleta</label><input id="fPhotoFile" type="file" accept="image/*"><small class="muted">Selecione um arquivo de foto. Não é necessário informar URL.</small>${current?.photo_url?`<img class="player-photo-preview" src="${esc(current.photo_url)}" alt="Foto atual">`:''}</div><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="player" data-id="${id||''}">💾 Salvar</button></div>`;
+  if(type==='player') body=`${common}<h2>${current?'Alterar atleta':'Novo atleta'}</h2>${current?`<input value="Nº de cadastro: ${esc(current.registration_number??'—')}" readonly title="Número gerado automaticamente e não pode ser alterado.">`:'<input value="Nº de cadastro: automático" readonly title="O número será gerado automaticamente ao salvar.">'}<input id="fFullName" value="${val('full_name')||val('name')}" placeholder="Nome completo" required><input id="fNickname" value="${val('nickname')}" placeholder="Apelido"><input id="fBirthDate" type="date" value="${val('birth_date')}"><select id="fTeam"><option value="">Aguardando vínculo com seleção</option>${state.teams.map(t=>`<option value="${t.id}" ${current?.team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fCategory"><option value="">Categoria</option><option value="ouro" ${current?.category==='ouro'?'selected':''}>Ouro</option><option value="prata" ${current?.category==='prata'?'selected':''}>Prata</option><option value="diamante" ${current?.category==='diamante'?'selected':''}>Diamante</option></select><select id="fPosition"><option value="">Posição</option>${['Goleiro','Lateral Direito','Lateral Esquerdo','Zagueiro','Meio-Campo','Atacante'].map(x=>`<option ${current?.position===x?'selected':''}>${x}</option>`).join('')}</select><input id="fNumber" type="number" min="1" max="99" value="${current?.shirt_number??''}" placeholder="Número"><div class="file-field"><label>Foto do atleta</label><input id="fPhotoFile" type="file" accept="image/*"><small class="muted">Selecione um arquivo de foto. Não é necessário informar URL.</small>${current?.photo_url?`<img class="player-photo-preview" src="${esc(current.photo_url)}" alt="Foto atual">`:''}</div><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="player" data-id="${id||''}">💾 Salvar</button></div>`;
   if(type==='referee') body=`${common}<h2>${current?'Alterar árbitro':'Novo árbitro'}</h2><input id="fName" value="${val('name')}" placeholder="Nome do árbitro" required><input id="fReg" value="${val('registration')}" placeholder="Registro"><input id="fPhone" value="${val('phone')}" placeholder="Telefone"><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="referee" data-id="${id||''}">💾 Salvar</button></div>`;
   if(type==='match') { const isKnockout=!!current?.phase_type&&current.phase_type!=='classificatoria'; const home=current?.home_team_id?teamName(current.home_team_id):(current?.home_source||'A definir'); const away=current?.away_team_id?teamName(current.away_team_id):(current?.away_source||'A definir'); const refereeOptions=state.referees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'})).map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join(''); const crewSelect=(idField,label,value)=>`<label>${label}<select id="${idField}"><option value="">${label}</option>${state.referees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'})).map(r=>`<option value="${r.id}" ${value===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select></label>`; body=isKnockout?`${common}<h2>Alterar partida — fase seguinte</h2><div class="notice"><b>${esc(home)} × ${esc(away)}</b><br><small class="muted">É possível alterar data, horário, árbitro, assistentes, mesário e campo. Os confrontos e as equipes permanecem vinculados à fase.</small></div><label>Data e horário<input id="fDate" type="datetime-local" value="${current?.scheduled_at?new Date(current.scheduled_at).toISOString().slice(0,16):''}"></label>${crewSelect('fRef','Árbitro',current?.referee_id)}${crewSelect('fAssistant1','Assistente 1',current?.assistant_1_id)}${crewSelect('fAssistant2','Assistente 2',current?.assistant_2_id)}${crewSelect('fFourth','Mesário',current?.fourth_official_id)}<label>Campo<input id="fField" value="${val('field_name')}" placeholder="Campo"></label><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="match" data-id="${id||''}">💾 Salvar</button></div>`:`${common}<h2>${current?'Alterar jogo':'Novo jogo'}</h2><select id="fHome">${state.teams.map(t=>`<option value="${t.id}" ${current?.home_team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fAway">${state.teams.map(t=>`<option value="${t.id}" ${current?.away_team_id===t.id?'selected':''}>${flag(t.name)} ${esc(t.name)}</option>`).join('')}</select><select id="fMatchGroup"><option value="">Sem grupo</option>${state.groups.slice().sort((a,b)=>a.position-b.position).map(g=>`<option value="${g.id}" ${current?.group_id===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select><select id="fRef"><option value="">Árbitro</option>${state.referees.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"pt-BR",{sensitivity:"base"})).map(r=>`<option value="${r.id}" ${current?.referee_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fAssistant1"><option value="">Assistente 1</option>${state.referees.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"pt-BR",{sensitivity:"base"})).map(r=>`<option value="${r.id}" ${current?.assistant_1_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fAssistant2"><option value="">Assistente 2</option>${state.referees.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"pt-BR",{sensitivity:"base"})).map(r=>`<option value="${r.id}" ${current?.assistant_2_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><select id="fFourth"><option value="">Mesário</option>${state.referees.map(r=>`<option value="${r.id}" ${current?.fourth_official_id===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select><input id="fDate" type="datetime-local" value="${current?.scheduled_at?new Date(current.scheduled_at).toISOString().slice(0,16):''}"><input id="fField" value="${val('field_name')}" placeholder="Campo"><div class="modal-actions"><button class="secondary" data-close>❌ Cancelar</button><button class="primary" data-save-crud="match" data-id="${id||''}">💾 Salvar</button></div>`; }
   document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="crudModal"><div class="modalbox">${body}</div></div>`);
@@ -2574,7 +2578,7 @@ async function saveCrud(type,id=''){if(!guardClosedCompetition('a gravação de 
   if(!canOperate())return;
   let row={};
   if(type==='team') row={competition_id:state.competition.id,name:document.querySelector('#fName').value.trim(),country:document.querySelector('#fCountry').value.trim()||null,group_id:document.querySelector('#fGroup').value||null};
-  if(type==='player'){const existing=id?state.players.find(x=>x.id===id):null;const full=document.querySelector('#fFullName').value.trim();row={team_id:document.querySelector('#fTeam').value,name:full,full_name:full,nickname:document.querySelector('#fNickname').value.trim()||null,birth_date:document.querySelector('#fBirthDate').value||null,category:document.querySelector('#fCategory').value||null,shirt_number:Number(document.querySelector('#fNumber').value)||null,position:document.querySelector('#fPosition').value||null};const photo=document.querySelector('#fPhotoFile')?.files?.[0];if(photo){const target=id||crypto.randomUUID();const path=`${state.competition.id}/players/${target}-${Date.now()}-${photo.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;const up=await supabase.storage.from('ouro-prata-arquivos').upload(path,photo,{upsert:true});if(up.error)return toast(up.error.message,'error');row.photo_path=path;row.photo_url=supabase.storage.from('ouro-prata-arquivos').getPublicUrl(path).data.publicUrl;}else if(existing){row.photo_url=existing.photo_url||null;row.photo_path=existing.photo_path||null;}}
+  if(type==='player'){const existing=id?state.players.find(x=>x.id===id):null;const full=document.querySelector('#fFullName').value.trim();row={team_id:document.querySelector('#fTeam').value||null,name:full,full_name:full,nickname:document.querySelector('#fNickname').value.trim()||null,birth_date:document.querySelector('#fBirthDate').value||null,category:document.querySelector('#fCategory').value||null,shirt_number:Number(document.querySelector('#fNumber').value)||null,position:document.querySelector('#fPosition').value||null};const photo=document.querySelector('#fPhotoFile')?.files?.[0];if(photo){const target=id||crypto.randomUUID();const path=`${state.competition.id}/players/${target}-${Date.now()}-${photo.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;const up=await supabase.storage.from('ouro-prata-arquivos').upload(path,photo,{upsert:true});if(up.error)return toast(up.error.message,'error');row.photo_path=path;row.photo_url=supabase.storage.from('ouro-prata-arquivos').getPublicUrl(path).data.publicUrl;}else if(existing){row.photo_url=existing.photo_url||null;row.photo_path=existing.photo_path||null;}}
   if(type==='referee') row={name:document.querySelector('#fName').value.trim(),registration:document.querySelector('#fReg').value.trim()||null,phone:document.querySelector('#fPhone').value.trim()||null};
   if(type==='match'){const existing=id?state.matches.find(x=>x.id===id):null;const dt=document.querySelector('#fDate')?.value||'';if(existing?.phase_type&&existing.phase_type!=='classificatoria'){row={scheduled_at:dt?new Date(dt).toISOString():null,referee_id:document.querySelector('#fRef')?.value||null,assistant_1_id:document.querySelector('#fAssistant1')?.value||null,assistant_2_id:document.querySelector('#fAssistant2')?.value||null,fourth_official_id:document.querySelector('#fFourth')?.value||null,field_name:document.querySelector('#fField')?.value.trim()||null};}else{const h=document.querySelector('#fHome').value,a=document.querySelector('#fAway').value;if(h===a)return toast('O mandante e o visitante devem ser diferentes.','error');row={competition_id:state.competition.id,group_id:document.querySelector('#fMatchGroup').value||null,home_team_id:h,away_team_id:a,referee_id:document.querySelector('#fRef').value||null,assistant_1_id:document.querySelector('#fAssistant1').value||null,assistant_2_id:document.querySelector('#fAssistant2').value||null,fourth_official_id:document.querySelector('#fFourth').value||null,scheduled_at:dt?new Date(dt).toISOString():null,field_name:document.querySelector('#fField').value.trim()||null};}}
   if(!row.name && ['team','player','referee'].includes(type))return toast('Informe o nome.','error');
