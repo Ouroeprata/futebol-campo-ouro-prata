@@ -1,4 +1,4 @@
-/* OURO E PRATA V240 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
+/* OURO E PRATA V241 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -2400,10 +2400,16 @@ async function exportSelectedPlayers(){
   for(const x of planned){
     const fullName=String(x.p.full_name||x.p.name||'').trim();
     if(!fullName)continue;
+    if(x.p.registration_number===null||x.p.registration_number===undefined||!Number.isFinite(Number(x.p.registration_number))){
+      return toast(`O atleta ${fullName} está sem número de cadastro. Corrija o cadastro antes de transferir.`,'error');
+    }
     const key=`${String(x.dest.id)}|${normalize(fullName)}`;
     if(existing.has(key)){duplicates.push(fullName);continue;}
     const row={
       team_id:x.dest.id,
+      // registration_number é NOT NULL no schema real de public.players.
+      // A transferência preserva o número privado já atribuído ao atleta.
+      registration_number:Number(x.p.registration_number),
       name:String(x.p.name||fullName).trim(),
       full_name:String(x.p.full_name||fullName).trim(),
       nickname:x.p.nickname??null,
