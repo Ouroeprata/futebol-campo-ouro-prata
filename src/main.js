@@ -1,4 +1,4 @@
-/* OURO E PRATA V243 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
+/* OURO E PRATA V244 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -2298,6 +2298,8 @@ async function openPlayerExportModal(){
           <div class="empty">Carregando atletas...</div>
         </div>
 
+        <div id="playerExportTransferStatus" role="status" style="display:none"></div>
+
         <div class="modal-actions">
           <button class="secondary" type="button" data-close>
             ❌ Cancelar
@@ -2359,7 +2361,18 @@ async function loadPlayerExportTeams(){
 }
 
 async function exportSelectedPlayers(){
-  if(!canLiveOperate())return toast('Acesso operacional necessário.','error');
+  const modal=document.querySelector('#playerExportModal');
+  const status=modal?.querySelector('#playerExportTransferStatus');
+  const button=modal?.querySelector('[data-export-players]');
+  const report=(message,kind='info')=>{
+    if(status){status.style.display='block';status.style.padding='10px';status.style.marginTop='10px';status.style.borderRadius='8px';status.style.background=kind==='error'?'#fee2e2':kind==='ok'?'#dcfce7':'#e0f2fe';status.style.color='#111827';status.textContent=message;}
+    if(kind==='error')toast(message,'error');
+    else if(kind==='ok')toast(message,'ok');
+  };
+  try{
+  if(button){button.disabled=true;button.textContent='Transferindo...';}
+  report('Iniciando transferência. Aguarde a confirmação do banco de dados.');
+  if(!canLiveOperate()){report('Transferência bloqueada: seu perfil não possui permissão operacional.','error');return;}
   const sourceId=document.querySelector('#playerExportSource')?.value||'';
   const destCompetitionId=document.querySelector('#playerExportCompetition')?.value||'';
   if(!sourceId)return toast('Selecione o campeonato de origem.','error');
@@ -2369,6 +2382,7 @@ async function exportSelectedPlayers(){
   const checked=[...document.querySelectorAll('[data-export-player]:checked')];
   if(!checked.length)return toast('Marque pelo menos um atleta.','error');
 
+  report('Validando campeonatos e atletas selecionados...');
   const [sourceTeamsRes,destTeamsRes]=await Promise.all([
     supabase.from('teams').select('id,name,country').eq('competition_id',sourceId),
     supabase.from('teams').select('id,name,country').eq('competition_id',destCompetitionId)
@@ -2446,11 +2460,18 @@ async function exportSelectedPlayers(){
     if(result.error)failed.push(`${row.full_name||row.name}: ${result.error.message}`);
     else ok.push(row.full_name||row.name);
   }
-  if(!ok.length){const detail=failed[0]||'Verifique as permissões da tabela de atletas.';return toast('Nenhum atleta foi transferido. Motivo informado pelo banco: '+detail,'error');}
+  if(!ok.length){const detail=failed[0]||'O banco não confirmou nenhuma inclusão.';report('Nenhum atleta foi transferido. Motivo: '+detail,'error');return;}
   document.querySelector('#playerExportModal')?.remove();
   const detail=failed.length?` ${failed.length} atleta(s) falharam; primeiro erro: ${failed[0]}`:'';
-  toast(`${ok.length} atleta(s) transferido(s) com sucesso.${duplicates.length?` ${duplicates.length} duplicado(s) ignorado(s).`:''}${detail}`,'ok');
+  const successMessage=`${ok.length} atleta(s) transferido(s) com sucesso.${duplicates.length?` ${duplicates.length} duplicado(s) ignorado(s).`:''}${detail}`;
+  report(successMessage,failed.length?'info':'ok');
   await load();
+  }catch(err){
+    const message=err?.message||String(err||'Erro inesperado sem descrição.');
+    report('Falha inesperada durante a transferência: '+message,'error');
+  }finally{
+    if(button){button.disabled=false;button.textContent='📤 Transferir atletas marcados';}
+  }
 }
 
 async function adjustScore(teamId,delta){if(!canLiveOperate()||!state.selectedMatch)return;const m=state.selectedMatch;if(m.status==='encerrado')return;const field=teamId===m.home_team_id?'home_score':'away_score';const value=Math.max(0,Number(m[field]||0)+delta);await updateMatch({[field]:value});}
