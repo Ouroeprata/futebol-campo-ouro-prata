@@ -1,4 +1,4 @@
-/* OURO E PRATA V239 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V235. */
+/* OURO E PRATA V240 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
 import logoOuroPrata from './logo_ouro_prata.jpg'
@@ -2202,7 +2202,7 @@ async function openPlayerExportModal(){
 
       #playerExportRows table{
         width:max-content;
-        min-width:1200px;
+        min-width:1050px;
         border-collapse:collapse;
       }
 
@@ -2227,7 +2227,7 @@ async function openPlayerExportModal(){
         }
 
         #playerExportRows table{
-          min-width:1050px;
+          min-width:950px;
         }
 
         #playerExportRows select{
@@ -2248,8 +2248,7 @@ async function openPlayerExportModal(){
         <h2>📋 Transferir atletas</h2>
 
         <p class="muted">
-          O atleta será <b>copiado</b> para o campeonato de destino
-          e permanecerá no campeonato de origem.
+          Os atletas serão <b>copiados</b> para o campeonato de destino e permanecerão no campeonato de origem. A seleção será vinculada automaticamente pelo nome, sem escolha individual.
         </p>
 
         <div class="formgrid">
@@ -2319,7 +2318,7 @@ async function loadPlayerExportTeams(){
   if(dst.error)return toast('Erro ao carregar times do destino: '+dst.error.message,'error');
   const sourceTeams=src.data||[],destTeams=dst.data||[];
   if(!sourceTeams.length){box.innerHTML='<div class="empty">O campeonato de origem não possui times cadastrados.</div>';return}
-  if(!destTeams.length){box.innerHTML='<div class="empty">O campeonato de destino não possui times cadastrados. Cadastre pelo menos um time antes de copiar atletas.</div>';return}
+  if(!destTeams.length){box.innerHTML='<div class="empty">O campeonato de destino não possui seleções cadastradas. Cadastre as seleções do campeonato de destino antes de transferir.</div>';return}
 
   const sourceIds=sourceTeams.map(t=>t.id);
   const pr=await supabase.from('players').select('*').in('team_id',sourceIds);
@@ -2327,19 +2326,25 @@ async function loadPlayerExportTeams(){
   const players=pr.data||[];
   if(!players.length){box.innerHTML='<div class="empty">Nenhum atleta cadastrado no campeonato de origem.</div>';return}
 
-  const teamMap=new Map(sourceTeams.map(t=>[t.id,t.name]));
-  const options=destTeams.map(t=>`<option value="${t.id}">${flag(t.name)} ${esc(t.name)}</option>`).join('');
-  const rows=players.slice().sort((a,b)=>(teamMap.get(a.team_id)||'').localeCompare(teamMap.get(b.team_id)||'','pt-BR')||(Number(a.registration_number)||999999)-(Number(b.registration_number)||999999)||(a.full_name||a.name||'').localeCompare(b.full_name||b.name||'','pt-BR')).map(p=>`<tr>
-    <td><input type="checkbox" data-export-player="${p.id}"></td>
-    <td><b>${esc(p.registration_number??'—')}</b></td>
-    <td>${esc(p.full_name||p.name)}</td>
-    <td>${esc(p.nickname||'—')}</td>
-    <td>${esc(cat(p.category))}</td>
-    <td><b>${esc(p.shirt_number??'—')}</b></td>
-    <td>${esc(teamMap.get(p.team_id)||'—')}</td>
-    <td><select data-export-dest-player="${p.id}"><option value="">Selecione o time</option>${options}</select></td>
-  </tr>`).join('');
-  box.innerHTML=`<table><tr><th>Marcar</th><th>Nº Cadastro</th><th>Nome completo</th><th>Apelido</th><th>Categoria</th><th>Camisa</th><th>Equipe atual</th><th>Copiar para</th></tr>${rows}</table>`;
+  const teamMap=new Map(sourceTeams.map(t=>[String(t.id),t.name]));
+  const normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('pt-BR');
+  const destinationByName=new Map(destTeams.map(t=>[normalize(t.name),t]));
+  const destinationByCountry=new Map(destTeams.filter(t=>t.country).map(t=>[normalize(t.country),t]));
+  const rows=players.slice().sort((a,b)=>(teamMap.get(String(a.team_id))||'').localeCompare(teamMap.get(String(b.team_id))||'','pt-BR')||(Number(a.registration_number)||999999)-(Number(b.registration_number)||999999)||(a.full_name||a.name||'').localeCompare(b.full_name||b.name||'','pt-BR')).map(p=>{
+    const sourceTeam=sourceTeams.find(t=>String(t.id)===String(p.team_id));
+    const automaticDest=destinationByName.get(normalize(sourceTeam?.name))||destinationByCountry.get(normalize(sourceTeam?.country));
+    return `<tr>
+      <td><input type="checkbox" data-export-player="${esc(p.id)}" checked></td>
+      <td><b>${esc(p.registration_number??'—')}</b></td>
+      <td>${esc(p.full_name||p.name)}</td>
+      <td>${esc(p.nickname||'—')}</td>
+      <td>${esc(cat(p.category))}</td>
+      <td><b>${esc(p.shirt_number??'—')}</b></td>
+      <td>${esc(sourceTeam?.name||'—')}</td>
+      <td>${automaticDest?`${flag(automaticDest.name)} ${esc(automaticDest.name)}`:'<span class="error">Seleção correspondente não encontrada</span>'}</td>
+    </tr>`;
+  }).join('');
+  box.innerHTML=`<p class="muted">Os atletas serão copiados automaticamente para a seleção de mesmo nome no campeonato de destino. Não é necessário escolher uma seleção para cada atleta. Todos vêm marcados; desmarque os que não deseja copiar.</p><table><tr><th>Transferir</th><th>Nº Cadastro</th><th>Nome completo</th><th>Apelido</th><th>Categoria</th><th>Camisa</th><th>Seleção de origem</th><th>Seleção vinculada automaticamente</th></tr>${rows}</table>`;
 }
 
 async function exportSelectedPlayers(){
@@ -2353,42 +2358,52 @@ async function exportSelectedPlayers(){
   const checked=[...document.querySelectorAll('[data-export-player]:checked')];
   if(!checked.length)return toast('Marque pelo menos um atleta.','error');
 
-  const sourceTeamsRes=await supabase.from('teams').select('id').eq('competition_id',sourceId);
-  if(sourceTeamsRes.error)return toast('Erro ao confirmar a origem: '+sourceTeamsRes.error.message,'error');
-  const sourceTeamIds=(sourceTeamsRes.data||[]).map(t=>t.id);
-  if(!sourceTeamIds.length)return toast('O campeonato de origem não possui times cadastrados.','error');
+  const [sourceTeamsRes,destTeamsRes]=await Promise.all([
+    supabase.from('teams').select('id,name,country').eq('competition_id',sourceId),
+    supabase.from('teams').select('id,name,country').eq('competition_id',destCompetitionId)
+  ]);
+  if(sourceTeamsRes.error)return toast('Erro ao confirmar as seleções de origem: '+sourceTeamsRes.error.message,'error');
+  if(destTeamsRes.error)return toast('Erro ao confirmar as seleções de destino: '+destTeamsRes.error.message,'error');
+  const sourceTeams=sourceTeamsRes.data||[],destTeams=destTeamsRes.data||[];
+  const sourceTeamIds=sourceTeams.map(t=>t.id);
+  if(!sourceTeamIds.length)return toast('O campeonato de origem não possui seleções cadastradas.','error');
+  if(!destTeams.length)return toast('O campeonato de destino não possui seleções cadastradas.','error');
 
+  const normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('pt-BR');
+  const destinationByName=new Map(destTeams.map(t=>[normalize(t.name),t]));
+  const destinationByCountry=new Map(destTeams.filter(t=>t.country).map(t=>[normalize(t.country),t]));
   const playerIds=checked.map(cb=>cb.dataset.exportPlayer);
   const playersRes=await supabase.from('players').select('*').in('id',playerIds).in('team_id',sourceTeamIds);
   if(playersRes.error)return toast('Erro ao localizar os atletas: '+playersRes.error.message,'error');
   const byId=new Map((playersRes.data||[]).map(p=>[String(p.id),p]));
+  const selected=checked.map(cb=>byId.get(String(cb.dataset.exportPlayer))).filter(Boolean);
+  if(selected.length!==checked.length)return toast('Alguns atletas selecionados não foram encontrados na origem. Atualize a lista e tente novamente.','error');
 
-  const selected=checked.map(cb=>({
-    p:byId.get(String(cb.dataset.exportPlayer)),
-    dest:document.querySelector(`[data-export-dest-player="${cb.dataset.exportPlayer}"]`)?.value||''
-  })).filter(x=>x.p);
-  if(selected.length!==checked.length)return toast('Alguns atletas selecionados não foram encontrados na origem. Recarregue a lista e tente novamente.','error');
-  if(selected.some(x=>!x.dest))return toast('Escolha o time de destino de todos os atletas marcados.','error');
+  const planned=[],unmatched=[];
+  for(const p of selected){
+    const sourceTeam=sourceTeams.find(t=>String(t.id)===String(p.team_id));
+    const dest=destinationByName.get(normalize(sourceTeam?.name))||destinationByCountry.get(normalize(sourceTeam?.country));
+    if(!dest){unmatched.push(`${p.full_name||p.name} (${sourceTeam?.name||'seleção sem nome'})`);continue;}
+    planned.push({p,dest});
+  }
+  if(unmatched.length){
+    const sample=unmatched.slice(0,5).join('; ');
+    return toast(`Transferência cancelada: não encontrei seleção correspondente no destino para ${unmatched.length} atleta(s). Confira se os nomes das seleções são iguais. ${sample}`,'error');
+  }
+  if(!planned.length)return toast('Nenhum atleta válido para transferir.','error');
 
-  // Confirma que os times escolhidos realmente pertencem ao campeonato de destino.
-  const destTeamIds=[...new Set(selected.map(x=>x.dest))];
-  const destTeamsRes=await supabase.from('teams').select('id').eq('competition_id',destCompetitionId).in('id',destTeamIds);
-  if(destTeamsRes.error)return toast('Erro ao validar os times de destino: '+destTeamsRes.error.message,'error');
-  const validDest=new Set((destTeamsRes.data||[]).map(t=>String(t.id)));
-  if(destTeamIds.some(id=>!validDest.has(String(id))))return toast('Há um time selecionado que não pertence ao campeonato de destino. Selecione novamente os times.','error');
-
+  const destTeamIds=destTeams.map(t=>t.id);
   const existingRes=await supabase.from('players').select('team_id,full_name,name').in('team_id',destTeamIds);
-  if(existingRes.error)return toast('Erro ao verificar atletas já cadastrados: '+existingRes.error.message,'error');
-  const existing=new Set((existingRes.data||[]).map(x=>`${x.team_id}|${String(x.full_name||x.name||'').trim().toLowerCase()}`));
+  if(existingRes.error)return toast('Erro ao verificar atletas já cadastrados no destino: '+existingRes.error.message,'error');
+  const existing=new Set((existingRes.data||[]).map(x=>`${String(x.team_id)}|${normalize(x.full_name||x.name||'')}`));
   const rows=[],duplicates=[];
-
-  for(const x of selected){
+  for(const x of planned){
     const fullName=String(x.p.full_name||x.p.name||'').trim();
     if(!fullName)continue;
-    const key=`${x.dest}|${fullName.toLowerCase()}`;
-    if(existing.has(key)){duplicates.push(fullName);continue}
-    rows.push({
-      team_id:x.dest,
+    const key=`${String(x.dest.id)}|${normalize(fullName)}`;
+    if(existing.has(key)){duplicates.push(fullName);continue;}
+    const row={
+      team_id:x.dest.id,
       name:String(x.p.name||fullName).trim(),
       full_name:String(x.p.full_name||fullName).trim(),
       nickname:x.p.nickname??null,
@@ -2398,25 +2413,23 @@ async function exportSelectedPlayers(){
       position:x.p.position??null,
       active:x.p.active!==false,
       photo_url:x.p.photo_url??null,
-      photo_path:x.p.photo_path??null
-    });
-    existing.add(key);
+      photo_path:x.p.photo_path??null,
+      skill_level:x.p.skill_level??null
+    };
+    rows.push(row);existing.add(key);
   }
-
-  if(!rows.length)return toast('Todos os atletas selecionados já existem nos times de destino.','error');
-  const msg=`Copiar ${rows.length} atleta(s) para o campeonato de destino?${duplicates.length?` ${duplicates.length} já existente(s) serão ignorado(s).`:''}`;
+  if(!rows.length)return toast(`Nenhum atleta novo para copiar. ${duplicates.length} já estava(m) cadastrado(s) no destino.`,'error');
+  const msg=`Copiar ${rows.length} atleta(s) para o campeonato de destino? A seleção será vinculada automaticamente pelo nome. Os atletas permanecerão também no campeonato de origem.${duplicates.length?` ${duplicates.length} duplicado(s) serão ignorado(s).`:''}`;
   if(!(await askConfirm(msg)))return;
 
-  // Insere um por vez e tenta novamente sem campos opcionais se o banco
-  // informar que alguma coluna de foto não existe nesta instalação.
   const ok=[],failed=[];
   for(const originalRow of rows){
     let row={...originalRow};
     let result=await supabase.from('players').insert(row);
-    const optionalColumns=['photo_path','photo_url'];
+    const optionalColumns=['photo_path','photo_url','skill_level'];
     for(let attempt=0;result.error&&attempt<optionalColumns.length;attempt++){
-      const msg=String(result.error.message||'');
-      const missing=optionalColumns.find(col=>new RegExp('column[^\\n]*'+col+'|'+col+'[^\\n]*(does not exist|schema cache|not found)','i').test(msg));
+      const errorText=String(result.error.message||'');
+      const missing=optionalColumns.find(col=>new RegExp('column[^\\n]*'+col+'|'+col+'[^\\n]*(does not exist|schema cache|not found)','i').test(errorText));
       if(!missing||!(missing in row))break;
       delete row[missing];
       result=await supabase.from('players').insert(row);
@@ -2424,14 +2437,10 @@ async function exportSelectedPlayers(){
     if(result.error)failed.push(`${row.full_name||row.name}: ${result.error.message}`);
     else ok.push(row.full_name||row.name);
   }
-
-  if(!ok.length){
-    const detail=failed[0]||'Verifique as permissões do cadastro de atletas.';
-    return toast('Nenhum atleta foi copiado. Motivo informado pelo banco: '+detail,'error');
-  }
+  if(!ok.length){const detail=failed[0]||'Verifique as permissões da tabela de atletas.';return toast('Nenhum atleta foi transferido. Motivo informado pelo banco: '+detail,'error');}
   document.querySelector('#playerExportModal')?.remove();
-  const detail=failed.length?` ${failed.length} atleta(s) não foram copiados.`:'';
-  toast(`${ok.length} atleta(s) copiado(s) com sucesso.${detail}`,'ok');
+  const detail=failed.length?` ${failed.length} atleta(s) falharam; primeiro erro: ${failed[0]}`:'';
+  toast(`${ok.length} atleta(s) transferido(s) com sucesso.${duplicates.length?` ${duplicates.length} duplicado(s) ignorado(s).`:''}${detail}`,'ok');
   await load();
 }
 
