@@ -2449,26 +2449,22 @@ async function exportSelectedPlayers(){
   if(cancelButton){cancelButton.disabled=true;cancelButton.title='Aguarde a conclusão da transferência';}
   report('Confirmação recebida. Gravando os atletas no campeonato de destino...');
 
-  const ok=[],failed=[];
-  for(const originalRow of rows){
-    let row={...originalRow};
-    let result=await supabase.from('players').insert(row);
-    const optionalColumns=['photo_path','photo_url','skill_level'];
-    for(let attempt=0;result.error&&attempt<optionalColumns.length;attempt++){
-      const errorText=String(result.error.message||'');
-      const missing=optionalColumns.find(col=>new RegExp('column[^\\n]*'+col+'|'+col+'[^\\n]*(does not exist|schema cache|not found)','i').test(errorText));
-      if(!missing||!(missing in row))break;
-      delete row[missing];
-      result=await supabase.from('players').insert(row);
-    }
-    if(result.error)failed.push(`${row.full_name||row.name}: ${result.error.message}`);
-    else ok.push(row.full_name||row.name);
+  report(`Enviando ${rows.length} atleta(s) em uma única gravação ao Supabase...`);
+  // Uma única operação de INSERT evita que a interface fique presa entre gravações individuais.
+  // .select() exige confirmação de retorno do banco antes de informar sucesso.
+  const insertResult=await supabase.from('players').insert(rows).select('id');
+  if(insertResult.error){
+    report('O Supabase recusou a transferência: '+insertResult.error.message,'error');
+    return;
   }
-  if(!ok.length){const detail=failed[0]||'O banco não confirmou nenhuma inclusão.';report('Nenhum atleta foi transferido. Motivo: '+detail,'error');return;}
-  const detail=failed.length?` ${failed.length} atleta(s) falharam; primeiro erro: ${failed[0]}`:'';
-  const successMessage=`${ok.length} atleta(s) transferido(s) com sucesso.${duplicates.length?` ${duplicates.length} duplicado(s) ignorado(s).`:''}${detail}`;
-  report(successMessage,failed.length?'info':'ok');
-  // Atualiza os dados antes de fechar a janela, para não depender do botão Cancelar.
+  const insertedCount=(insertResult.data||[]).length;
+  if(insertedCount!==rows.length){
+    report(`O banco retornou ${insertedCount} confirmação(ões) para ${rows.length} atleta(s) enviados. Atualize a lista e confira o destino antes de repetir.`,'error');
+    return;
+  }
+  const successMessage=`Transferência confirmada pelo Supabase: ${insertedCount} atleta(s) copiado(s).${duplicates.length?` ${duplicates.length} duplicado(s) ignorado(s).`:''}`;
+  report(successMessage,'ok');
+  // Fecha a janela somente após confirmação da gravação e atualiza os dados.
   await load();
   document.querySelector('#playerExportModal')?.remove();
   }catch(err){
