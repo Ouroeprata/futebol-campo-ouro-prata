@@ -2370,8 +2370,6 @@ async function exportSelectedPlayers(){
     else if(kind==='ok')toast(message,'ok');
   };
   try{
-  if(button){button.disabled=true;button.textContent='Transferindo...';}
-  report('Iniciando transferência. Aguarde a confirmação do banco de dados.');
   if(!canLiveOperate()){report('Transferência bloqueada: seu perfil não possui permissão operacional.','error');return;}
   const sourceId=document.querySelector('#playerExportSource')?.value||'';
   const destCompetitionId=document.querySelector('#playerExportCompetition')?.value||'';
@@ -2445,6 +2443,12 @@ async function exportSelectedPlayers(){
   const msg=`Copiar ${rows.length} atleta(s) para o campeonato de destino sem vincular a uma seleção? Depois, você poderá escolher a seleção no cadastro de atletas. Os atletas permanecerão também no campeonato de origem.${duplicates.length?` ${duplicates.length} duplicado(s) serão ignorado(s).`:''}`;
   if(!(await askConfirm(msg)))return;
 
+  // Só iniciar o estado de processamento depois da confirmação explícita.
+  if(button){button.disabled=true;button.textContent='Gravando no banco...';}
+  const cancelButton=modal?.querySelector('[data-close]');
+  if(cancelButton){cancelButton.disabled=true;cancelButton.title='Aguarde a conclusão da transferência';}
+  report('Confirmação recebida. Gravando os atletas no campeonato de destino...');
+
   const ok=[],failed=[];
   for(const originalRow of rows){
     let row={...originalRow};
@@ -2461,11 +2465,12 @@ async function exportSelectedPlayers(){
     else ok.push(row.full_name||row.name);
   }
   if(!ok.length){const detail=failed[0]||'O banco não confirmou nenhuma inclusão.';report('Nenhum atleta foi transferido. Motivo: '+detail,'error');return;}
-  document.querySelector('#playerExportModal')?.remove();
   const detail=failed.length?` ${failed.length} atleta(s) falharam; primeiro erro: ${failed[0]}`:'';
   const successMessage=`${ok.length} atleta(s) transferido(s) com sucesso.${duplicates.length?` ${duplicates.length} duplicado(s) ignorado(s).`:''}${detail}`;
   report(successMessage,failed.length?'info':'ok');
+  // Atualiza os dados antes de fechar a janela, para não depender do botão Cancelar.
   await load();
+  document.querySelector('#playerExportModal')?.remove();
   }catch(err){
     const message=err?.message||String(err||'Erro inesperado sem descrição.');
     report('Falha inesperada durante a transferência: '+message,'error');
@@ -4686,7 +4691,7 @@ document.addEventListener('click',async e=>{
   if(t.matches('[data-export-check-all]')){document.querySelectorAll('[data-export-player]').forEach(x=>x.checked=true);return}
   if(t.matches('[data-export-uncheck-all]')){document.querySelectorAll('[data-export-player]').forEach(x=>x.checked=false);return}
   if(t.matches('[data-export-players]')){await exportSelectedPlayers();return}
-  if(t.matches('[data-close]')){t.closest('.modal')?.remove();return}
+  if(t.matches('[data-close]')){if(t.closest('#playerExportModal')?.querySelector('[data-export-players]')?.disabled)return;t.closest('.modal')?.remove();return}
   if(t.matches('[data-auth-submit]')){await authSubmit();return}
   if(t.matches('[data-moderator-signup]')){await moderatorSignup();return}
   if(t.matches('[data-moderator-login]')){await moderatorLogin();return}
