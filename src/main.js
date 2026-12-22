@@ -2634,7 +2634,13 @@ async function deleteCrud(type,id){
   const ok=await askConfirm(`Deseja EXCLUIR ${label}? Esta ação não pode ser desfeita.`); if(!ok)return;
   const {error}=await supabase.from(table).delete().eq('id',id);if(error)return toast(error.message,'error');toast('Cadastro excluído com sucesso.');await load();
 }
-function askConfirm(message){return new Promise(resolve=>{const old=document.querySelector('#confirmModal');if(old)old.remove();document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="confirmModal"><div class="modalbox"><div class="eyebrow">CONFIRMAÇÃO</div><h2>Confirmação</h2><p>${esc(message)}</p><div class="modal-actions"><button class="secondary" id="confirmNo">NÃO</button><button class="danger" id="confirmYes">SIM</button></div></div></div>`);document.querySelector('#confirmNo').onclick=()=>{document.querySelector('#confirmModal')?.remove();resolve(false)};document.querySelector('#confirmYes').onclick=()=>{document.querySelector('#confirmModal')?.remove();resolve(true)}})}
+function askConfirm(message){return new Promise(resolve=>{
+  const old=document.querySelector('#confirmModal');if(old)old.remove();
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal" id="confirmModal" style="position:fixed!important;inset:0!important;z-index:100500!important;display:flex!important;align-items:center!important;justify-content:center!important;background:rgba(0,0,0,.48)!important"><div class="modalbox" style="position:relative!important;z-index:100501!important;max-height:85vh!important;overflow:auto!important"><div class="eyebrow">CONFIRMAÇÃO</div><h2>Confirmação</h2><p>${esc(message)}</p><div class="modal-actions"><button class="secondary" id="confirmNo" type="button">NÃO</button><button class="danger" id="confirmYes" type="button">SIM</button></div></div></div>`);
+  const finish=value=>{document.querySelector('#confirmModal')?.remove();resolve(value)};
+  document.querySelector('#confirmNo').onclick=()=>finish(false);
+  document.querySelector('#confirmYes').onclick=()=>finish(true);
+})}
 
 async function authSubmit(){const email=document.querySelector('#authEmail')?.value.trim(),password=document.querySelector('#authPassword')?.value;if(!email||!password)return toast('Informe e-mail e senha.','error');let res;if(state.authMode==='signup')res=await supabase.auth.signUp({email,password});else res=await supabase.auth.signInWithPassword({email,password});if(res.error)return toast(res.error.message,'error');if(state.authMode==='signup')toast('Usuário criado. Se a confirmação de e-mail estiver ativa, confirme o e-mail antes de entrar.','ok');else toast('Login realizado.','ok');await load();}
 async function logout(){await supabase.auth.signOut();state.session=null;state.profile=null;state.moderator=null;state.moderatorRequests=[];render()}
