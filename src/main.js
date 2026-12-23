@@ -1,4 +1,4 @@
-/* OURO E PRATA V256 — FAIXAS DE NASCIMENTO RECALCULAM AUTOMATICAMENTE A CLASSE DOS ATLETAS. Base: V255. */
+/* OURO E PRATA V257 — CONTROLE E SORTEIO COM CAMPOS REDUZIDOS: NOME, APELIDO, CATEGORIA, POSIÇÃO, SELEÇÃO E AÇÃO. Base: V256. */
 /* OURO E PRATA V254 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
@@ -829,24 +829,24 @@ function content(){
   if(state.tab==='moderadores') return moderatorsView()
 }
 function athleteControlView(){
-  const ref=state.athleteControlReferenceDate||'';
   const players=[...state.players].sort((a,b)=>String(a.full_name||a.name||'').localeCompare(String(b.full_name||b.name||''),'pt-BR',{sensitivity:'base'}));
-  const ageOf=p=>{if(!ref||!p.birth_date)return '—';const d=new Date(p.birth_date+'T12:00:00'),r=new Date(ref+'T12:00:00');if(Number.isNaN(d.getTime())||Number.isNaN(r.getTime())||d>r)return '—';let age=r.getFullYear()-d.getFullYear();if(r.getMonth()<d.getMonth()||(r.getMonth()===d.getMonth()&&r.getDate()<d.getDate()))age--;return String(age)+' anos'};
-  const cls=p=>p.class_name||((p.category&&p.birth_date)?`${String(p.category).charAt(0).toUpperCase()+String(p.category).slice(1)} ${String(p.birth_date).slice(0,4)}`:(p.category||''));
+  const categoryOf=p=>{
+    const raw=String(p.category||p.class_name||'').trim();
+    const match=raw.match(/^(prata|ouro|diamante)/i);
+    return match?match[1].toLowerCase():'';
+  };
   return `<style>
-  .athlete-control-list{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
-  .athlete-control-card{border:1px solid #dce9e1;border-radius:14px;padding:14px;background:#fff;box-shadow:0 2px 8px rgba(20,70,48,.045);min-width:0}
-  .athlete-control-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #e8efea}
-  .athlete-control-card-head strong{font-size:15px;color:#173f32}
-  .athlete-control-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-  .athlete-control-fields label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;font-weight:700;color:#486052}
-  .athlete-control-fields input,.athlete-control-fields select{width:100%;min-width:0;max-width:100%;height:42px;box-sizing:border-box;padding:8px 10px;border:1px solid #b9cbbf;border-radius:8px;background:#fff;color:#183d2f;font-size:14px}
-  .athlete-control-fields .class-field{grid-column:span 2}
-  .athlete-control-fields .class-field input{font-size:16px;font-weight:600;letter-spacing:.01em}
-  .athlete-control-fields .age-field{justify-content:end}
-  .athlete-control-card .save-athlete-row{margin-top:12px;display:flex;justify-content:flex-end}
-  @media(max-width:760px){.athlete-control-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.athlete-control-fields .class-field{grid-column:span 2}}
-  @media(max-width:420px){.athlete-control-fields{grid-template-columns:1fr}.athlete-control-fields .class-field{grid-column:span 1}.athlete-control-card{padding:11px}}
+  .athlete-control-list{display:grid;grid-template-columns:1fr;gap:10px;margin-top:14px}
+  .athlete-control-card{border:1px solid #dce9e1;border-radius:12px;padding:12px;background:#fff;box-shadow:0 2px 8px rgba(20,70,48,.045);min-width:0}
+  .athlete-control-fields{display:grid;grid-template-columns:minmax(170px,1.5fr) minmax(120px,1fr) minmax(120px,.9fr) minmax(120px,1fr) minmax(150px,1.1fr) auto;gap:10px;align-items:end}
+  .athlete-control-fields label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;font-weight:700;color:#486052}
+  .athlete-control-fields input,.athlete-control-fields select{width:100%;min-width:0;max-width:100%;height:40px;box-sizing:border-box;padding:8px 9px;border:1px solid #b9cbbf;border-radius:7px;background:#fff;color:#183d2f;font-size:14px}
+  .athlete-control-fields .athlete-name{font-size:14px;font-weight:700;color:#173f32;min-height:40px;display:flex;align-items:center;overflow-wrap:anywhere}
+  .athlete-control-fields .save-athlete-row{display:flex;align-items:end}
+  .athlete-control-fields .save-athlete-row button{height:40px;white-space:nowrap}
+  .athlete-control-head{display:grid;grid-template-columns:minmax(170px,1.5fr) minmax(120px,1fr) minmax(120px,.9fr) minmax(120px,1fr) minmax(150px,1.1fr) auto;gap:10px;padding:0 12px 7px;color:#66766d;font-size:11px;font-weight:800;text-transform:uppercase}
+  @media(max-width:900px){.athlete-control-head{display:none}.athlete-control-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.athlete-control-fields .name-field{grid-column:span 2}.athlete-control-fields .save-athlete-row{grid-column:span 2}.athlete-control-fields .save-athlete-row button{width:100%}}
+  @media(max-width:420px){.athlete-control-card{padding:10px}.athlete-control-fields{grid-template-columns:1fr}.athlete-control-fields .name-field,.athlete-control-fields .save-athlete-row{grid-column:span 1}}
   </style>
   <section class="panel"><div class="panelhead"><div><h2>🎲 Controle e Sorteio de Atletas</h2><p class="muted">Gerencie os atletas já cadastrados e distribua-os entre as seleções existentes, sem criar cadastros duplicados.</p></div></div>
   <style>
@@ -863,22 +863,20 @@ function athleteControlView(){
   <div class="panel" style="margin:12px 0 18px;padding:14px"><h3>⚙️ Faixas de nascimento por categoria — referência 2027</h3><p class="muted">Informe os anos inicial e final de cada categoria. Ao salvar, o sistema recalcula automaticamente a Classe dos atletas pela data de nascimento.</p>
   <div class="category-range-grid">
   ${['Prata','Ouro','Diamante'].map(c=>{const k=c.toLowerCase(),v=state.athleteCategoryRanges[k]||{};return `<div class="category-range-item"><strong>${c}</strong><div class="category-range-inputs"><label>Ano inicial<input type="number" inputmode="numeric" min="1900" max="2027" data-range-from="${k}" value="${esc(v.from)}" placeholder="Ex.: 1977"></label><label>Ano final<input type="number" inputmode="numeric" min="1900" max="2027" data-range-to="${k}" value="${esc(v.to)}" placeholder="Ex.: 1988"></label></div></div>`}).join('')}
-  </div><div class="category-range-actions"><button class="primary" type="button" data-save-category-ranges ${(!canOperate()||isCompetitionClosed())?'disabled':''}>Salvar faixas e recalcular classes</button><label>Data de referência para idade<input type="date" id="athleteControlReferenceDate" value="${esc(ref)}"></label></div></div>
-  <div class="panelhead"><div><b>${players.length} atleta(s) cadastrado(s)</b><p class="muted">Digite a Classe livremente (ex.: Diamante 1967) e pressione Salvar no cartão do atleta.</p></div><button class="primary" type="button" data-athlete-draw ${(!canOperate()||isCompetitionClosed()||state.teams.length<1)?'disabled':''}>🎲 Sortear atletas entre seleções</button></div>
+  </div><div class="category-range-actions"><button class="primary" type="button" data-save-category-ranges ${(!canOperate()||isCompetitionClosed())?'disabled':''}>Salvar faixas e recalcular classes</button><label>Data de referência para idade<input type="date" id="athleteControlReferenceDate" value="${esc(state.athleteControlReferenceDate||'2027-12-31')}"></label></div></div>
+  <div class="panelhead"><div><b>${players.length} atleta(s) cadastrado(s)</b><p class="muted">Edite somente apelido, categoria, posição e seleção. As habilidades cadastradas serão preservadas.</p></div><button class="primary" type="button" data-athlete-draw ${(!canOperate()||isCompetitionClosed()||state.teams.length<1)?'disabled':''}>🎲 Sortear atletas entre seleções</button></div>
   ${isCompetitionClosed()?'<p class="error">Campeonato encerrado: consulta liberada; alterações e sorteios bloqueados.</p>':''}
+  <div class="athlete-control-head"><span>Nome</span><span>Apelido</span><span>Categoria</span><span>Posição</span><span>Seleção</span><span>Ação</span></div>
   <div class="athlete-control-list">
   ${players.map(p=>`<article class="athlete-control-card" data-athlete-control-row="${esc(p.id)}">
-    <div class="athlete-control-card-head"><strong>${esc(p.full_name||p.name||'—')}</strong><span class="muted">${esc(p.registration_number??'')}</span></div>
     <div class="athlete-control-fields">
-      <label class="class-field">Classe — digite livremente<input type="text" aria-label="Classe do atleta" data-ac-class value="${esc(cls(p))}" placeholder="Ex.: Diamante 1967" autocomplete="off"></label>
+      <div class="name-field"><span class="athlete-name">${esc(p.full_name||p.name||'—')}</span></div>
       <label>Apelido<input aria-label="Apelido" data-ac-nickname value="${esc(p.nickname||'')}"></label>
-      <label>Data de nascimento<input aria-label="Data de nascimento" data-ac-birth type="date" value="${esc(p.birth_date||'')}"></label>
-      <label class="age-field">Idade na referência<strong>${ageOf(p)}</strong></label>
+      <label>Categoria<select aria-label="Categoria" data-ac-category><option value="">Selecione</option>${['Prata','Ouro','Diamante'].map(c=>`<option value="${c.toLowerCase()}" ${categoryOf(p)===c.toLowerCase()?'selected':''}>${c}</option>`).join('')}</select></label>
       <label>Posição<input aria-label="Posição" data-ac-position value="${esc(p.position||'')}"></label>
-      <label>Habilidade<select data-ac-skill><option value="">—</option>${['A','B','C','D','E','F','G','H','I','J'].map(c=>`<option ${String(p.skill_level||'').toUpperCase()===c?'selected':''}>${c}</option>`).join('')}</select></label>
-      <label>Seleção (Time)<select data-ac-team><option value="">Sem seleção</option>${state.teams.map(t=>`<option value="${esc(t.id)}" ${String(p.team_id||'')===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select></label>
+      <label>Seleção<select aria-label="Seleção" data-ac-team><option value="">Sem seleção</option>${state.teams.map(t=>`<option value="${esc(t.id)}" ${String(p.team_id||'')===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select></label>
+      <div class="save-athlete-row"><button class="smallbtn primary" type="button" data-athlete-control-save="${esc(p.id)}" ${(!canOperate()||isCompetitionClosed())?'disabled':''}>Salvar</button></div>
     </div>
-    <div class="save-athlete-row"><button class="smallbtn primary" type="button" data-athlete-control-save="${esc(p.id)}" ${(!canOperate()||isCompetitionClosed())?'disabled':''}>Salvar atleta</button></div>
   </article>`).join('')||'<p class="muted">Nenhum atleta cadastrado neste campeonato.</p>'}
   </div></section>`
 }
@@ -940,13 +938,14 @@ async function saveAthleteControlRow(id){
   if(!canOperate())return toast('Faça login com permissão para alterar atletas.','error');
   if(!guardClosedCompetition('a alteração dos dados dos atletas'))return;
   const row=document.querySelector(`[data-athlete-control-row="${CSS.escape(String(id))}"]`);const p=state.players.find(x=>String(x.id)===String(id));if(!row||!p)return;
-  const birth=row.querySelector('[data-ac-birth]').value||null;const class_name=row.querySelector('[data-ac-class]').value.trim()||null;
-  const position=row.querySelector('[data-ac-position]').value.trim()||null,nickname=row.querySelector('[data-ac-nickname]').value.trim()||null,skill_level=row.querySelector('[data-ac-skill]').value||null,team_id=row.querySelector('[data-ac-team]').value||null;
+  const category=row.querySelector('[data-ac-category]')?.value||null;
+  const position=row.querySelector('[data-ac-position]')?.value.trim()||null;
+  const nickname=row.querySelector('[data-ac-nickname]')?.value.trim()||null;
+  const team_id=row.querySelector('[data-ac-team]')?.value||null;
   if(!await askConfirm(`Confirma salvar os dados de ${p.full_name||p.name}?`))return;
-  const {error}=await supabase.from('players').update({birth_date:birth,class_name,position,nickname,skill_level,team_id}).eq('id',id);
-  if(error && /class_name|column/i.test(error.message||''))return toast('O campo Classe ainda não existe no Supabase. Execute a migração V250 e atualize a página. '+error.message,'error');
+  const {error}=await supabase.from('players').update({category,position,nickname,team_id}).eq('id',id);
   if(error){toast('Erro ao salvar: '+error.message,'error');return}
-  Object.assign(p,{birth_date:birth,class_name,position,nickname,skill_level,team_id});render();toast('Dados do atleta atualizados.','ok');
+  Object.assign(p,{category,position,nickname,team_id});render();toast('Dados do atleta atualizados. Habilidade e demais dados preservados.','ok');
 }
 async function drawAthletesToTeams(){
   if(!canOperate())return toast('Faça login com permissão para realizar o sorteio.','error');
