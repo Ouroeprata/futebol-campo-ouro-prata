@@ -1,3 +1,4 @@
+/* OURO E PRATA V256 — FAIXAS DE NASCIMENTO RECALCULAM AUTOMATICAMENTE A CLASSE DOS ATLETAS. Base: V255. */
 /* OURO E PRATA V254 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
@@ -848,9 +849,21 @@ function athleteControlView(){
   @media(max-width:420px){.athlete-control-fields{grid-template-columns:1fr}.athlete-control-fields .class-field{grid-column:span 1}.athlete-control-card{padding:11px}}
   </style>
   <section class="panel"><div class="panelhead"><div><h2>🎲 Controle e Sorteio de Atletas</h2><p class="muted">Gerencie os atletas já cadastrados e distribua-os entre as seleções existentes, sem criar cadastros duplicados.</p></div></div>
-  <div class="panel" style="margin:12px 0 18px;padding:14px"><h3>⚙️ Faixas de nascimento por categoria — referência 2027</h3><p class="muted">Digite o primeiro e o último ano de nascimento de cada categoria. A configuração fica vinculada ao campeonato.</p><div class="filters" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end">
-  ${['Prata','Ouro','Diamante'].map(c=>{const k=c.toLowerCase(),v=state.athleteCategoryRanges[k]||{};return `<div style="min-width:180px"><b>${c}</b><div style="display:flex;gap:6px"><label>De<input type="number" min="1900" max="2027" data-range-from="${k}" value="${esc(v.from)}" placeholder="Ano inicial"></label><label>Até<input type="number" min="1900" max="2027" data-range-to="${k}" value="${esc(v.to)}" placeholder="Ano final"></label></div></div>`}).join('')}
-  <button class="primary" type="button" data-save-category-ranges ${(!canOperate()||isCompetitionClosed())?'disabled':''}>Salvar faixas</button></div><label>Data de referência para idade<input type="date" id="athleteControlReferenceDate" value="${esc(ref)}"></label></div>
+  <style>
+  .category-range-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+  .category-range-item{border:1px solid #dce9e1;border-radius:10px;padding:10px;min-width:0}
+  .category-range-item strong{display:block;margin-bottom:8px;color:#173f32}
+  .category-range-inputs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .category-range-inputs label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;color:#486052;min-width:0}
+  .category-range-inputs input{width:100%;min-width:0;box-sizing:border-box;height:42px;padding:8px;border:1px solid #9aafa4;border-radius:7px;font-size:16px;color:#173f32;background:#fff}
+  .category-range-actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+  .category-range-actions label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;color:#486052}
+  @media(max-width:680px){.category-range-grid{grid-template-columns:1fr}.category-range-actions>*{width:100%}.category-range-actions button{min-height:44px}}
+  </style>
+  <div class="panel" style="margin:12px 0 18px;padding:14px"><h3>⚙️ Faixas de nascimento por categoria — referência 2027</h3><p class="muted">Informe os anos inicial e final de cada categoria. Ao salvar, o sistema recalcula automaticamente a Classe dos atletas pela data de nascimento.</p>
+  <div class="category-range-grid">
+  ${['Prata','Ouro','Diamante'].map(c=>{const k=c.toLowerCase(),v=state.athleteCategoryRanges[k]||{};return `<div class="category-range-item"><strong>${c}</strong><div class="category-range-inputs"><label>Ano inicial<input type="number" inputmode="numeric" min="1900" max="2027" data-range-from="${k}" value="${esc(v.from)}" placeholder="Ex.: 1977"></label><label>Ano final<input type="number" inputmode="numeric" min="1900" max="2027" data-range-to="${k}" value="${esc(v.to)}" placeholder="Ex.: 1988"></label></div></div>`}).join('')}
+  </div><div class="category-range-actions"><button class="primary" type="button" data-save-category-ranges ${(!canOperate()||isCompetitionClosed())?'disabled':''}>Salvar faixas e recalcular classes</button><label>Data de referência para idade<input type="date" id="athleteControlReferenceDate" value="${esc(ref)}"></label></div></div>
   <div class="panelhead"><div><b>${players.length} atleta(s) cadastrado(s)</b><p class="muted">Digite a Classe livremente (ex.: Diamante 1967) e pressione Salvar no cartão do atleta.</p></div><button class="primary" type="button" data-athlete-draw ${(!canOperate()||isCompetitionClosed()||state.teams.length<1)?'disabled':''}>🎲 Sortear atletas entre seleções</button></div>
   ${isCompetitionClosed()?'<p class="error">Campeonato encerrado: consulta liberada; alterações e sorteios bloqueados.</p>':''}
   <div class="athlete-control-list">
@@ -869,20 +882,59 @@ function athleteControlView(){
   </article>`).join('')||'<p class="muted">Nenhum atleta cadastrado neste campeonato.</p>'}
   </div></section>`
 }
+function athleteClassFromBirthDate(birthDate,ranges=state.athleteCategoryRanges){
+  if(!birthDate)return null;
+  const year=Number(String(birthDate).slice(0,4));
+  if(!Number.isInteger(year)||year<1900||year>2027)return null;
+  for(const c of ['prata','ouro','diamante']){
+    const r=ranges[c]||{},from=Number(r.from||0),to=Number(r.to||0);
+    if(from&&to&&year>=from&&year<=to)return `${c[0].toUpperCase()+c.slice(1)} ${year}`;
+  }
+  return null;
+}
 async function saveAthleteCategoryRanges(){
   if(!canOperate())return toast('Faça login com permissão para configurar as categorias.','error');
   if(!guardClosedCompetition('a configuração das faixas de nascimento'))return;
+  if(!state.competition?.id)return toast('Selecione um campeonato antes de configurar as faixas.','error');
   const ranges={};
   for(const c of ['prata','ouro','diamante']){
-    const from=Number(document.querySelector(`[data-range-from="${c}"]`)?.value||0),to=Number(document.querySelector(`[data-range-to="${c}"]`)?.value||0);
-    if((from&&!to)||(!from&&to)|| (from&&to&&(from<1900||to>2027||from>to)))return toast(`Confira os anos da categoria ${c}. Informe início e fim válidos.`, 'error');
-    ranges[c]={from:from||null,to:to||null};
+    const rawFrom=document.querySelector(`[data-range-from="${c}"]`)?.value?.trim()||'';
+    const rawTo=document.querySelector(`[data-range-to="${c}"]`)?.value?.trim()||'';
+    if((rawFrom&&!rawTo)||(!rawFrom&&rawTo))return toast(`Informe o ano inicial e final da categoria ${c}.`,'error');
+    const from=rawFrom?Number(rawFrom):null,to=rawTo?Number(rawTo):null;
+    if(from!==null&&(!Number.isInteger(from)||from<1900||from>2027||!Number.isInteger(to)||to<1900||to>2027||from>to))return toast(`Confira os anos da categoria ${c}. Use anos entre 1900 e 2027 e início menor ou igual ao fim.`,'error');
+    ranges[c]={from,to};
   }
-  if(!await askConfirm('Confirma salvar as faixas de nascimento deste campeonato?'))return;
+  const active=Object.entries(ranges).filter(([,r])=>r.from!==null).sort((a,b)=>a[1].from-b[1].from);
+  let widest=active[0]||null;
+  for(let i=1;i<active.length;i++){
+    if(widest&&active[i][1].from<=widest[1].to)return toast(`As faixas de ${widest[0]} e ${active[i][0]} se sobrepõem. Ajuste os anos para que cada atleta pertença a apenas uma categoria.`,'error');
+    if(!widest||active[i][1].to>widest[1].to)widest=active[i];
+  }
+  if(!await askConfirm(`Confirma salvar as faixas e recalcular a Classe dos ${state.players.length} atletas deste campeonato? Os demais dados dos atletas serão preservados.`))return;
   const payload={competition_id:state.competition.id,prata_from_year:ranges.prata.from,prata_to_year:ranges.prata.to,ouro_from_year:ranges.ouro.from,ouro_to_year:ranges.ouro.to,diamante_from_year:ranges.diamante.from,diamante_to_year:ranges.diamante.to,updated_at:new Date().toISOString()};
-  const {error}=await supabase.from('competition_athlete_category_ranges').upsert(payload,{onConflict:'competition_id'});
-  if(error)return toast('Não foi possível salvar as faixas. Execute a migração SQL V249. '+error.message,'error');
-  state.athleteCategoryRanges=ranges;render();toast('Faixas de nascimento salvas.','ok');
+  const {error:rangeError}=await supabase.from('competition_athlete_category_ranges').upsert(payload,{onConflict:'competition_id'});
+  if(rangeError)return toast('Não foi possível salvar as faixas. Verifique a migração SQL V249. '+rangeError.message,'error');
+  state.athleteCategoryRanges=ranges;
+  const updates=state.players.map(p=>{
+    const calculated=athleteClassFromBirthDate(p.birth_date,ranges);
+    const old=String(p.class_name||'');
+    const wasAutomatic=/^(Prata|Ouro|Diamante)\s+\d{4}$/i.test(old);
+    if(calculated===old)return null;
+    if(calculated!==null)return {id:p.id,class_name:calculated};
+    if(wasAutomatic)return {id:p.id,class_name:null};
+    return null;
+  }).filter(Boolean);
+  let completed=0;
+  for(let i=0;i<updates.length;i+=20){
+    const batch=updates.slice(i,i+20);
+    const results=await Promise.all(batch.map(u=>supabase.from('players').update({class_name:u.class_name}).eq('id',u.id)));
+    const failed=results.find(r=>r.error);
+    if(failed){await loadCompetitionData();render();return toast(`As faixas foram salvas, mas o recálculo foi interrompido após ${completed} atletas. Erro: ${failed.error.message}`,'error');}
+    completed+=batch.length;
+  }
+  await loadCompetitionData();render();
+  toast(`Faixas salvas. Classe recalculada para ${completed} atleta(s); os demais dados foram preservados.`,'ok');
 }
 async function saveAthleteControlRow(id){
   if(!canOperate())return toast('Faça login com permissão para alterar atletas.','error');
