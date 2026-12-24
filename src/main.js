@@ -1,4 +1,4 @@
-/* OURO E PRATA V261 — OCULTAR ITENS RESTRITOS AO PÚBLICO NO MENU, PAINEL E RELATÓRIOS. Base: V260. */
+/* OURO E PRATA V264 — OCULTAR TRANSFERIR ATLETAS PARA O PÚBLICO. Base: V263. */
 /* OURO E PRATA V254 — CAMPEONAMENTO ENCERRADO: TODAS AS FUNÇÕES VISÍVEIS PARA CONSULTA; BLOQUEADAS SOMENTE INCLUSÕES, ALTERAÇÕES E EXCLUSÕES. Base: V239. Transferência entre campeonatos com vínculo automático da seleção correspondente. */
 import { createClient } from '@supabase/supabase-js'
 import './style.css'
@@ -2254,7 +2254,7 @@ function list(title,items,type){
     const sortValue=(r,key)=>{if(key==='registration_number'||key==='shirt_number')return Number(r[key])||0;if(key==='birth_date')return r.birth_date||'';if(key==='team')return teamName(r.team_id)||'';if(key==='category')return cat(r.category)||'';return String(key==='full_name'?(r.full_name||r.name||''):r[key]||'').toLocaleLowerCase('pt-BR');};
     const sorted=data.slice().sort((a,b)=>{const av=sortValue(a,sortKey),bv=sortValue(b,sortKey);return (av<bv?-1:av>bv?1:0)*sortDir;});
     const rows=sorted.map(r=>`<tr><td><b>${esc(r.registration_number??'—')}</b></td><td><b>${r.photo_url?`<img class="avatar-sm" src="${esc(r.photo_url)}" alt="">`:''}${esc(r.full_name||r.name)}</b></td><td>${esc(r.nickname||'—')}</td><td>${esc(r.position||'—')}</td><td>${r.birth_date?new Date(r.birth_date+'T00:00:00').toLocaleDateString('pt-BR'):'—'}</td><td>${esc(cat(r.category))}</td><td><b>${esc(r.shirt_number??'—')}</b></td><td>${esc(teamName(r.team_id)||'—')}</td>${canLiveOperate()?`<td class="actions"><button class="smallbtn" data-edit-crud="player" data-id="${r.id}">✏️ Alterar</button><button class="danger smallbtn" data-delete-crud="player" data-id="${r.id}">🗑️ Excluir</button></td>`:''}</tr>`).join('');
-    return `<section class="panel"><div class="panelhead athlete-panel-head"><div><h2>${title}</h2></div><div class="athlete-actions"><span class="tag athlete-count">${items.length} registros</span><button class="primary" data-athlete-consult>🔎 Consultar</button>${canLiveOperate()?'<button class="primary" data-crud="player">➕ Incluir</button>':''}<button class="primary" data-player-export>📋 Transferir Atletas</button></div></div>${data.length?`<div class="tablewrap"><table class="athlete-list-sort"><thead><tr>${[['Nº','registration_number'],['Nome Completo','full_name'],['Apelido','nickname'],['Posição','position'],['Data Nascimento','birth_date'],['Categoria','category'],['Camisa','shirt_number'],['Time','team']].map(([label,key])=>`<th data-athlete-list-sort="${key}" title="Clique para classificar" style="cursor:pointer;user-select:none">${label} <span>${sortKey===key?(sortDir===1?'▲':'▼'):'↕'}</span></th>`).join('')}${canLiveOperate()?'<th>Ações</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`:`<div class="empty">Nenhum registro cadastrado.</div>`}</section>`;
+    return `<section class="panel"><div class="panelhead athlete-panel-head"><div><h2>${title}</h2></div><div class="athlete-actions"><span class="tag athlete-count">${items.length} registros</span><button class="primary" data-athlete-consult>🔎 Consultar</button>${canLiveOperate()?'<button class="primary" data-crud="player">➕ Incluir</button>':''}${canLiveOperate()?'<button class="primary" data-player-export>📋 Transferir Atletas</button>':''}</div></div>${data.length?`<div class="tablewrap"><table class="athlete-list-sort"><thead><tr>${[['Nº','registration_number'],['Nome Completo','full_name'],['Apelido','nickname'],['Posição','position'],['Data Nascimento','birth_date'],['Categoria','category'],['Camisa','shirt_number'],['Time','team']].map(([label,key])=>`<th data-athlete-list-sort="${key}" title="Clique para classificar" style="cursor:pointer;user-select:none">${label} <span>${sortKey===key?(sortDir===1?'▲':'▼'):'↕'}</span></th>`).join('')}${canLiveOperate()?'<th>Ações</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`:`<div class="empty">Nenhum registro cadastrado.</div>`}</section>`;
   }
   if(type==='referee'){
     const sortKey=window.__ouroRefereeSort?.key||'name';const sortDir=window.__ouroRefereeSort?.dir||1;
@@ -4587,6 +4587,7 @@ function printCurrentReportV65(){
 }
 
 function render(){
+  // V264: botão Transferir Atletas exibido somente a operadores autorizados.
   // V263: QR Code do Site e Inscrições de Jogos também ficam ocultos e restritos ao público.
   // V261: áreas de votação da Seleção, QR de votação, financeiro e relatórios sensíveis ocultos/restritos ao público.
   // V260: Controle e Sorteio não aparece nem pode ser aberto pelo público.
